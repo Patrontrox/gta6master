@@ -93,10 +93,12 @@ struct Work {
     float heading{};
     ULONGLONG started{}, submitted{}, next_poll{};
     std::uint32_t request_id{};
+    bool tuner{};
     Pool pool{};
     std::vector<std::uint32_t> before;
 } work;
 std::atomic<bool> active{};
+std::atomic<const char*> last_tracker{};
 bool stopping{};
 
 template<class T> bool read(std::uintptr_t address, T& value) noexcept {
@@ -202,10 +204,11 @@ std::size_t category_count() noexcept { return std::size(categories); }
 Text category_name(std::size_t category) noexcept {
     return categories[category < std::size(categories) ? category : std::size(categories) - 1];
 }
-bool spawn(std::size_t preset, float distance) {
+const char* tracker_status() noexcept { return last_tracker.load(); }
+bool spawn(std::size_t preset, float distance, bool tuner) {
     if (!available() || busy() || preset >= preset_count() || !std::isfinite(distance)) return false;
     distance = std::clamp(distance, 5.0f, 30.0f);
-    return game_features::queue_action(Text::ActionQueued, [preset, distance] {
+    return game_features::queue_action(Text::ActionQueued, [preset, distance, tuner] {
         if (stopping || busy()) return Text::SpawnBusy;
         const auto ped = invoke<Ped>(get_player, 0);
         if (!ped.IsValid() || !invoke<bool>(exists, ped)) return Text::LocalPlayerNotReady;
@@ -227,6 +230,8 @@ bool spawn(std::size_t preset, float distance) {
         work.target = {position.x - std::sin(angle) * distance,
             position.y + std::cos(angle) * distance, position.z + 1.0f};
         work.started = GetTickCount64();
+        work.tuner = tuner && std::string_view(preset_internal_name(preset)) == "vitello";
+        last_tracker.store(nullptr);
         active.store(true);
         invoke<void>(model_request, model);
         gta6master_log::write("Vehicle model requested: " + std::to_string(model));
@@ -253,6 +258,10 @@ void tick() {
         request.position = work.target;
         request.heading = work.heading;
         request.mods = request.inline_mods;
+        if (work.tuner) {
+            request.inline_mods[0] = 0xFACCDDEB;
+            request.mod_count = 1;
+        }
         request.flags[0x3A - 0x38] = 1;
         request.flags[0x45 - 0x38] = 1;
         int status{};
@@ -274,6 +283,19 @@ void tick() {
         finish(Text::SpawnAmbiguous);
     }
     else if (match == 1) {
+        constexpr std::uint64_t get_part = 0x5F92584040AFFA8B;
+        if (find_handler(get_part)) {
+            const auto part = invoke<std::uint32_t>(get_part, result, std::uint32_t{0x8C570222});
+            switch (part) {
+            case 0xBCD8A25F: last_tracker.store("Rastreador avanzado"); break;
+            case 0x3A402C7E: last_tracker.store("Rastreador estándar"); break;
+            case 0x499DEBEC: case 0x6CFDDD3E: last_tracker.store("Pieza de rastreador de otro tipo"); break;
+            case 0: last_tracker.store("Lectura cero: ausencia sin confirmar"); break;
+            default: last_tracker.store("Tipo desconocido: consultar WAiNK"); break;
+            }
+            gta6master_log::write("Spawn tracker part: " + std::to_string(part) +
+                ", request=" + std::to_string(work.request_id) + ", model=" + std::to_string(work.model));
+        } else last_tracker.store("Consulta no disponible");
         gta6master_log::write("New matching vehicle detected for request " + std::to_string(work.request_id) +
             ": GUID low=" + std::to_string(result.Low) + ", high=" + std::to_string(result.High));
         finish(Text::SpawnDetected);
