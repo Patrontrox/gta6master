@@ -12,6 +12,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <mutex>
+#include <fstream>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -32,6 +35,11 @@ constexpr std::uint32_t tracker_slot = 0x8C570222;
 // Vehicle flags also used by examples/vehicle_flags.lua: stolen flag and "has been owned by player".
 constexpr std::uint64_t set_stolen = 0x200DA36593CD037E, set_owned_by_player = 0x12C6863A44A5C057;
 constexpr int tracker_max_attempts = 5;
+// Persistence. 0xF7D1A79123E63D77 is the unnamed handler that sorts between SET_ENTITY_ANGULAR_VELOCITY
+// and SET_ENTITY_CAN_BE_DAMAGED and has the same 98-byte (Entity, BOOL, BOOL) stub as SET_ENTITY_VISIBLE,
+// matching SET_ENTITY_AS_MISSION_ENTITY. It is only trusted after IS_ENTITY_A_MISSION_ENTITY confirms it.
+constexpr std::uint64_t set_mission_entity = 0xF7D1A79123E63D77, is_mission_entity = 0xB24B442EEC7E6F09;
+constexpr std::uint64_t move_entity = 0xA3DF0FC3F6E71CA9;
 constexpr ULONGLONG tracker_readback_delay = 250;
 struct Preset {
     std::uint64_t model;
@@ -104,6 +112,7 @@ struct Work {
     bool tuner{};
     bool remove_tracker{};
     bool make_owned{};
+    int garage_slot{-1};
     Pool pool{};
     std::vector<std::uint32_t> before;
 } work;
@@ -186,6 +195,66 @@ void tracker_tick(ULONGLONG now) {
     last_tracker.store(TrackerResult::Removing);
     gta6master_log::write("Requested removal of tracker item=" + std::to_string(part) +
         ", attempt=" + std::to_string(job.attempts));
+}
+
+std::atomic<PersistResult> last_persist{PersistResult::None};
+
+bool make_persistent(Entity vehicle) {
+    if (!find_handler(set_mission_entity) || !find_handler(is_mission_entity)) {
+        last_persist.store(PersistResult::Unavailable);
+        return false;
+    }
+    const bool before = invoke<bool>(is_mission_entity, vehicle);
+    if (!before) invoke<void>(set_mission_entity, vehicle, true, true);
+    const bool after = invoke<bool>(is_mission_entity, vehicle);
+    gta6master_log::write("Persistence: mission entity before=" + std::to_string(before) +
+        ", after=" + std::to_string(after) + ", GUID low=" + std::to_string(vehicle.Low));
+    last_persist.store(after ? PersistResult::Confirmed : PersistResult::NotConfirmed);
+    return after;
+}
+
+// ---- Trainer garage ------------------------------------------------------------------------
+std::mutex garage_mutex;
+std::vector<GarageEntry> garage;              // Guarded by garage_mutex.
+std::vector<Entity> garage_entities;          // Session handles, parallel to garage.
+bool garage_loaded{};
+
+std::filesystem::path garage_path() {
+    wchar_t directory[MAX_PATH]{};
+    const auto length = GetEnvironmentVariableW(L"LOCALAPPDATA", directory, MAX_PATH);
+    if (!length || length >= MAX_PATH) return {};
+    return std::filesystem::path(directory) / L"gta6master" / L"garage.txt";
+}
+
+void load_garage_locked() {
+    if (garage_loaded) return;
+    garage_loaded = true;
+    std::ifstream file(garage_path());
+    std::string line;
+    while (std::getline(file, line)) {
+        const auto tab = line.find('\t');
+        if (tab == std::string::npos) continue;
+        try {
+            const auto model = std::stoull(line.substr(0, tab));
+            if (model) garage.push_back({model, line.substr(tab + 1)});
+        } catch (...) {}
+    }
+    garage_entities.assign(garage.size(), Entity{});
+}
+
+bool save_garage_locked() {
+    const auto path = garage_path();
+    if (path.empty()) return false;
+    std::error_code error;
+    std::filesystem::create_directories(path.parent_path(), error);
+    std::ofstream file(path, std::ios::trunc);
+    for (const auto& entry : garage) file << entry.model << '\t' << entry.name << '\n';
+    return static_cast<bool>(file);
+}
+
+void bind_garage_entity(int slot, Entity vehicle) {
+    std::lock_guard lock(garage_mutex);
+    if (slot >= 0 && static_cast<std::size_t>(slot) < garage_entities.size()) garage_entities[slot] = vehicle;
 }
 
 bool make_owned(Entity vehicle) {
@@ -313,39 +382,46 @@ const char* tracker_status(i18n::Language language) noexcept {
     }
     return i18n::utf8(language, message);
 }
+// Script thread only.
+static Text begin_spawn(std::uint64_t model, float distance, bool tuner, bool remove_tracker, bool owned, int garage_slot) {
+    if (stopping || busy()) return Text::SpawnBusy;
+    const auto ped = invoke<Ped>(get_player, 0);
+    if (!ped.IsValid() || !invoke<bool>(exists, ped)) return Text::LocalPlayerNotReady;
+    if (!model) {
+        const auto vehicle = invoke<Entity>(current_vehicle, ped, false);
+        if (!vehicle.IsValid()) return Text::VehicleRequired;
+        model = invoke<std::uint64_t>(entity_model, vehicle);
+    }
+    if (!model || !invoke<bool>(model_valid, model) || !invoke<bool>(model_vehicle, model))
+        return Text::SpawnInvalidModel;
+    const auto position = invoke<Vector3>(coordinates, ped, true);
+    const auto angle = invoke<float>(heading, ped);
+    if (!finite(position) || !std::isfinite(angle)) return Text::ActionFailed;
+    work = {};
+    work.ped = ped;
+    work.model = model;
+    work.heading = angle;
+    work.target = {position.x - std::sin(angle) * distance,
+        position.y + std::cos(angle) * distance, position.z + 1.0f};
+    work.started = GetTickCount64();
+    work.tuner = tuner;
+    work.remove_tracker = remove_tracker;
+    work.make_owned = owned;
+    work.garage_slot = garage_slot;
+    last_tracker.store(TrackerResult::None);
+    active.store(true);
+    invoke<void>(model_request, model);
+    gta6master_log::write("Vehicle model requested: " + std::to_string(model));
+    return Text::SpawnLoading;
+}
+
 bool spawn(std::size_t preset, float distance, bool tuner, bool remove_tracker, bool owned) {
     if (!available() || busy() || preset >= preset_count() || !std::isfinite(distance)) return false;
     distance = std::clamp(distance, 5.0f, 30.0f);
-    return game_features::queue_action(Text::ActionQueued, [preset, distance, tuner, remove_tracker, owned] {
-        if (stopping || busy()) return Text::SpawnBusy;
-        const auto ped = invoke<Ped>(get_player, 0);
-        if (!ped.IsValid() || !invoke<bool>(exists, ped)) return Text::LocalPlayerNotReady;
-        auto model = preset ? presets[preset - 1].model : std::uint64_t{};
-        if (!model) {
-            const auto vehicle = invoke<Entity>(current_vehicle, ped, false);
-            if (!vehicle.IsValid()) return Text::VehicleRequired;
-            model = invoke<std::uint64_t>(entity_model, vehicle);
-        }
-        if (!model || !invoke<bool>(model_valid, model) || !invoke<bool>(model_vehicle, model))
-            return Text::SpawnInvalidModel;
-        const auto position = invoke<Vector3>(coordinates, ped, true);
-        const auto angle = invoke<float>(heading, ped);
-        if (!finite(position) || !std::isfinite(angle)) return Text::ActionFailed;
-        work = {};
-        work.ped = ped;
-        work.model = model;
-        work.heading = angle;
-        work.target = {position.x - std::sin(angle) * distance,
-            position.y + std::cos(angle) * distance, position.z + 1.0f};
-        work.started = GetTickCount64();
-        work.tuner = tuner && std::string_view(preset_internal_name(preset)) == "vitello";
-        work.remove_tracker = remove_tracker;
-        work.make_owned = owned;
-        last_tracker.store(TrackerResult::None);
-        active.store(true);
-        invoke<void>(model_request, model);
-        gta6master_log::write("Vehicle model requested: " + std::to_string(model));
-        return Text::SpawnLoading;
+    const auto model = preset ? presets[preset - 1].model : std::uint64_t{};
+    tuner = tuner && std::string_view(preset_internal_name(preset)) == "vitello";
+    return game_features::queue_action(Text::ActionQueued, [=] {
+        return begin_spawn(model, distance, tuner, remove_tracker, owned, -1);
     });
 }
 void tick() {
@@ -397,6 +473,8 @@ void tick() {
     else if (match == 1) {
         if (work.make_owned && !make_owned(result))
             gta6master_log::write("Vehicle ownership flags are unavailable in this game build.");
+        if (work.make_owned) make_persistent(result);
+        bind_garage_entity(work.garage_slot, result);
         start_tracker_job(result, work.remove_tracker);
         gta6master_log::write("New matching vehicle detected for request " + std::to_string(work.request_id) +
             ": GUID low=" + std::to_string(result.Low) + ", high=" + std::to_string(result.High));
@@ -435,6 +513,95 @@ bool make_current_vehicle_owned() {
         return make_owned(vehicle) ? Text::VehicleOwned : Text::ActionFailed;
     });
 }
+bool persistence_available() noexcept {
+    return ready() && find_handler(set_mission_entity) && find_handler(is_mission_entity) &&
+        find_handler(get_player) && find_handler(current_vehicle);
+}
+PersistResult last_persistence() noexcept { return last_persist.load(); }
+bool make_current_vehicle_persistent() {
+    if (!persistence_available()) return false;
+    return game_features::queue_action(Text::ActionQueued, [] {
+        const auto ped = invoke<Ped>(get_player, 0);
+        if (!ped.IsValid()) return Text::LocalPlayerNotReady;
+        const auto vehicle = invoke<Entity>(current_vehicle, ped, false);
+        if (!vehicle.IsValid()) return Text::VehicleRequired;
+        return make_persistent(vehicle) ? Text::VehiclePersistent : Text::VehiclePersistenceFailed;
+    });
+}
+
+std::vector<GarageEntry> garage_entries() {
+    std::lock_guard lock(garage_mutex);
+    load_garage_locked();
+    return garage;
+}
+bool garage_save_current(std::string name) {
+    if (!available()) return false;
+    return game_features::queue_action(Text::ActionQueued, [name = std::move(name)]() mutable {
+        const auto ped = invoke<Ped>(get_player, 0);
+        if (!ped.IsValid()) return Text::LocalPlayerNotReady;
+        const auto vehicle = invoke<Entity>(current_vehicle, ped, false);
+        if (!vehicle.IsValid()) return Text::VehicleRequired;
+        const auto model = invoke<std::uint64_t>(entity_model, vehicle);
+        if (!model) return Text::ActionFailed;
+        if (name.empty() || name.find_first_not_of(" \t") == std::string::npos) {
+            name = "Vehicle " + std::to_string(model);
+            for (const auto& preset : presets)
+                if (preset.model == model) { name = preset.display_name; break; }
+        }
+        for (auto& c : name) if (c == '\t' || c == '\r' || c == '\n') c = ' ';
+        make_owned(vehicle);
+        make_persistent(vehicle);
+        std::lock_guard lock(garage_mutex);
+        load_garage_locked();
+        garage.push_back({model, name});
+        garage_entities.push_back(vehicle);
+        return save_garage_locked() ? Text::GarageSaved : Text::GarageFileFailed;
+    });
+}
+bool garage_remove(std::size_t index) {
+    std::lock_guard lock(garage_mutex);
+    load_garage_locked();
+    if (index >= garage.size()) return false;
+    garage.erase(garage.begin() + static_cast<std::ptrdiff_t>(index));
+    garage_entities.erase(garage_entities.begin() + static_cast<std::ptrdiff_t>(index));
+    const bool saved = save_garage_locked();
+    game_features::report_status(saved ? Text::GarageRemoved : Text::GarageFileFailed);
+    return saved;
+}
+bool garage_deliver(std::size_t index, float distance) {
+    if (!available() || busy() || !std::isfinite(distance)) return false;
+    distance = std::clamp(distance, 5.0f, 30.0f);
+    return game_features::queue_action(Text::ActionQueued, [index, distance] {
+        GarageEntry entry{};
+        Entity existing{};
+        {
+            std::lock_guard lock(garage_mutex);
+            load_garage_locked();
+            if (index >= garage.size()) return Text::ActionFailed;
+            entry = garage[index];
+            existing = garage_entities[index];
+        }
+        // The original vehicle still exists in this session: bring it instead of creating a copy.
+        if (existing.IsValid() && invoke<bool>(exists, existing) &&
+            invoke<std::uint64_t>(entity_model, existing) == entry.model) {
+            const auto ped = invoke<Ped>(get_player, 0);
+            if (!ped.IsValid()) return Text::LocalPlayerNotReady;
+            if (invoke<Entity>(current_vehicle, ped, false) == existing) return Text::GarageAlreadyInside;
+            const auto position = invoke<Vector3>(coordinates, ped, true);
+            const auto angle = invoke<float>(heading, ped);
+            if (!finite(position) || !std::isfinite(angle)) return Text::ActionFailed;
+            const Vector3 target{position.x - std::sin(angle) * distance,
+                position.y + std::cos(angle) * distance, position.z + 0.5f};
+            invoke<void>(move_entity, existing, target, angle, false, std::int32_t{0}, 0.0f);
+            make_owned(existing);
+            make_persistent(existing);
+            gta6master_log::write("Garage vehicle moved to the player: " + entry.name);
+            return Text::GarageDelivered;
+        }
+        return begin_spawn(entry.model, distance, false, true, true, static_cast<int>(index));
+    });
+}
+
 void shutdown() {
     tracker_job.reset();
     tracker_job_active.store(false);

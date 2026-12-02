@@ -1,7 +1,10 @@
 #pragma once
 #include "i18n.hpp"
 #include <cstddef>
+#include <cstdint>
+#include <string>
 #include <string_view>
+#include <vector>
 
 namespace vehicle_spawn {
 bool available() noexcept;
@@ -21,6 +24,25 @@ bool tracker_tools_available() noexcept;
 bool remove_current_tracker();
 bool ownership_available() noexcept;
 bool make_current_vehicle_owned();
+
+// Persistence: marks a vehicle as a mission entity so the game does not clean it up,
+// then confirms it with IS_ENTITY_A_MISSION_ENTITY. Applied with ownership.
+enum class PersistResult : std::uint8_t { None, Confirmed, NotConfirmed, Unavailable };
+bool persistence_available() noexcept;
+PersistResult last_persistence() noexcept;
+bool make_current_vehicle_persistent();
+
+// Trainer garage stored in %LOCALAPPDATA%\gta6master\garage.txt. Delivering moves the original
+// vehicle if it still exists in this session, otherwise spawns the same model (owned, persistent,
+// tracker removed) in front of the player.
+struct GarageEntry {
+    std::uint64_t model{};
+    std::string name;
+};
+std::vector<GarageEntry> garage_entries();
+bool garage_save_current(std::string name);
+bool garage_remove(std::size_t index);
+bool garage_deliver(std::size_t index, float distance);
 bool cancel();
 void tick(); // Script thread only.
 void shutdown(); // Script thread only; submitted requests remain owned by the game.

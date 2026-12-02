@@ -950,6 +950,7 @@ private:
             hint(text(Text::SpawnSpecialHelp));
         }
         end_card();
+        draw_garage();
         if (begin_card(text(Text::VehicleMaintenance))) {
             int i = 0;
             if (grid_button(text(Text::RepairVehicle), 3, i++, game_features::vehicle_repair_available())) game_features::repair_current_vehicle();
@@ -958,10 +959,13 @@ private:
             if (grid_button(text(Text::EngineOn), 3, i++, game_features::vehicle_controls_available())) game_features::set_vehicle_engine(true);
             if (grid_button(text(Text::EngineOff), 3, i++, game_features::vehicle_controls_available())) game_features::set_vehicle_engine(false);
             if (grid_button(text(Text::RefillFuel), 3, i++, trainer_features::fuel_available())) trainer_features::refill_fuel();
-            if (grid_button(text(Text::MakeVehicleOwned), 2, 0, vehicle_spawn::ownership_available()))
+            if (grid_button(text(Text::MakeVehicleOwned), 3, 0, vehicle_spawn::ownership_available()))
                 vehicle_spawn::make_current_vehicle_owned();
-            if (grid_button(text(Text::RemoveCurrentTracker), 2, 1, vehicle_spawn::tracker_tools_available()))
+            if (grid_button(text(Text::MakeVehiclePersistent), 3, 1, vehicle_spawn::persistence_available()))
+                vehicle_spawn::make_current_vehicle_persistent();
+            if (grid_button(text(Text::RemoveCurrentTracker), 3, 2, vehicle_spawn::tracker_tools_available()))
                 vehicle_spawn::remove_current_tracker();
+            draw_persistence_status();
             hint(text(Text::OwnershipHelp));
             automation_toggle(game_features::Automation::AutoRepair, Text::AutoRepair);
             automation_toggle(game_features::Automation::AutoClean, Text::AutoClean);
@@ -999,6 +1003,61 @@ private:
         } else if (const auto progress = game_features::give_all_weapons_progress(); progress.total) {
             ImGui::TextDisabled(text(Text::GiveAllWeaponsSummary), progress.granted, progress.skipped);
         }
+    }
+
+    void draw_persistence_status() {
+        switch (vehicle_spawn::last_persistence()) {
+        case vehicle_spawn::PersistResult::Confirmed:
+            ImGui::TextColored(ImVec4(0.38f, 0.88f, 0.56f, 1.0f), "%s", text(Text::VehiclePersistent)); break;
+        case vehicle_spawn::PersistResult::NotConfirmed:
+            ImGui::TextColored(ImVec4(1.0f, 0.70f, 0.30f, 1.0f), "%s", text(Text::VehiclePersistenceFailed)); break;
+        case vehicle_spawn::PersistResult::Unavailable:
+            hint(text(Text::VehiclePersistenceUnavailable)); break;
+        default: break;
+        }
+    }
+
+    void draw_garage() {
+        if (!begin_card(text(Text::GarageSection))) { end_card(); return; }
+        hint(text(Text::GarageHelp));
+        const auto now = GetTickCount64();
+        if (now >= next_garage_load_) {
+            garage_ = vehicle_spawn::garage_entries();
+            next_garage_load_ = now + 1000;
+        }
+        ImGui::SetNextItemWidth(260 * dpi_scale_);
+        ImGui::InputTextWithHint("##garage_name", text(Text::GarageNameHint), garage_name_, sizeof(garage_name_));
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!vehicle_spawn::available());
+        if (ImGui::Button(text(Text::GarageSaveCurrent))) {
+            vehicle_spawn::garage_save_current(garage_name_);
+            garage_name_[0] = '\0';
+            next_garage_load_ = 0;
+        }
+        ImGui::EndDisabled();
+        if (garage_selected_ >= static_cast<int>(garage_.size())) garage_selected_ = -1;
+        if (ImGui::BeginListBox("##garage", ImVec2(-1, 120 * dpi_scale_))) {
+            for (int i = 0; i < static_cast<int>(garage_.size()); ++i) {
+                ImGui::PushID(i);
+                if (ImGui::Selectable(garage_[i].name.c_str(), garage_selected_ == i, ImGuiSelectableFlags_AllowDoubleClick)) {
+                    garage_selected_ = i;
+                    if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+                        vehicle_spawn::garage_deliver(static_cast<std::size_t>(i), spawn_distance_);
+                }
+                ImGui::PopID();
+            }
+            if (garage_.empty()) ImGui::TextDisabled("%s", text(Text::GarageEmpty));
+            ImGui::EndListBox();
+        }
+        int i = 0;
+        if (grid_button(text(Text::GarageDeliver), 2, i++, garage_selected_ >= 0 && vehicle_spawn::available() && !vehicle_spawn::busy()))
+            vehicle_spawn::garage_deliver(static_cast<std::size_t>(garage_selected_), spawn_distance_);
+        if (grid_button(text(Text::GarageRemove), 2, i++, garage_selected_ >= 0)) {
+            vehicle_spawn::garage_remove(static_cast<std::size_t>(garage_selected_));
+            garage_selected_ = -1;
+            next_garage_load_ = 0;
+        }
+        end_card();
     }
 
     void draw_weapons() {
@@ -1337,6 +1396,10 @@ private:
     float grid_width_{};
     float tp_forward_distance_{10.0f};
     bool spawn_make_owned_{true};
+    std::vector<vehicle_spawn::GarageEntry> garage_;
+    ULONGLONG next_garage_load_{};
+    int garage_selected_{-1};
+    char garage_name_[96]{};
     bool notifications_{true};
     static inline bool include_equipment_{};
     bool settings_dirty_{};

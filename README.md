@@ -46,6 +46,9 @@ The translation catalog stores both languages for each built-in string. Keep for
 - **Vehicle ownership**: spawned vehicles can be marked as yours automatically (option on by default), and **Make current vehicle mine** does the same for the vehicle you are in. It clears the stolen flag (`0x200DA36593CD037E`, false) and sets the player-owned flag (`0x12C6863A44A5C057`, true), the same Natives as `examples/vehicle_flags.lua`. It does not register the vehicle in a garage.
 - **Tracker removal** was reworked: it now runs as its own job after spawn detection (so it no longer keeps the spawn request open) and is also available for the current vehicle. The tracker part is read with the engine part accessor already used by the nitro feature; the unnamed Native `0x5F92584040AFFA8B` is only a fallback and any mismatch between both reads is logged. Every removal attempt is followed by a delayed readback, including the last one.
 
+- **Persistence**: owned/spawned vehicles and **Keep current vehicle** call the unnamed handler `0xF7D1A79123E63D77` with `(vehicle, true, true)`. In the alphabetically ordered ENTITY handlers it sits between `SET_ENTITY_ANGULAR_VELOCITY` and `SET_ENTITY_CAN_BE_DAMAGED` and has the same 98-byte `(Entity, BOOL, BOOL)` stub as `SET_ENTITY_VISIBLE`, which matches `SET_ENTITY_AS_MISSION_ENTITY`. The result is read back with `IS_ENTITY_A_MISSION_ENTITY` and shown as confirmed or not confirmed.
+- **My garage** (Vehicle page) stores vehicles in `%LOCALAPPDATA%\gta6master\garage.txt` (model and name). **Deliver to me** moves the original in front of you if it still exists in this session; otherwise it spawns the same model, owned, persistent and without tracker. Paint and modifications are not stored.
+
 These additions compile but have not yet been verified in-game.
 
 
