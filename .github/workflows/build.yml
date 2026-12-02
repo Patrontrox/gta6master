@@ -1,5 +1,5 @@
 name: Windows build
-# Builds the contribution branch for downloadable preview artifacts.
+# Builds the contribution branch and publishes a downloadable preview artifact.
 
 on:
   push:
