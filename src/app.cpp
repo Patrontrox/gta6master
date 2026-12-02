@@ -619,12 +619,15 @@ private:
                     }
                     ImGui::EndCombo();
                 }
-                if (auto status = vehicle_spawn::tracker_status()) ImGui::TextWrapped("Último vehículo generado: %s", status);
+                if (auto status = vehicle_spawn::tracker_status(language_))
+                    ImGui::TextWrapped(text(Text::TrackerLastSpawn), status);
                 bool vitello = std::string_view(vehicle_spawn::preset_internal_name(spawn_preset_)) == "vitello";
                 if (vitello) ImGui::Checkbox("Solicitar variante TUNER del Vitello (experimental)", &spawn_tuner_);
+                ImGui::Checkbox(text(Text::SpawnWithoutTracker), &spawn_without_tracker_);
                 ImGui::BeginDisabled(!vehicle_spawn::available() || vehicle_spawn::busy());
                 ImGui::SliderFloat(text(Text::SpawnDistance), &spawn_distance_, 5.0f, 30.0f, "%.0f");
-                if (ImGui::Button(text(Text::SpawnVehicle))) vehicle_spawn::spawn(spawn_preset_, spawn_distance_, vitello && spawn_tuner_);
+                if (ImGui::Button(text(Text::SpawnVehicle)))
+                    vehicle_spawn::spawn(spawn_preset_, spawn_distance_, vitello && spawn_tuner_, spawn_without_tracker_);
                 ImGui::EndDisabled();
                 if (vehicle_spawn::busy() && ImGui::Button(text(Text::StopVehicleSpawn))) vehicle_spawn::cancel();
                 ImGui::TextWrapped("%s", text(Text::SpawnHelp));
@@ -753,6 +756,7 @@ private:
     int relationship_points_{50};
     std::size_t spawn_preset_{};
     bool spawn_tuner_{};
+    bool spawn_without_tracker_{true};
     int spawn_category_{-1};
     char spawn_search_[128]{};
     float spawn_distance_{10.0f};
