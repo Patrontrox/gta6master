@@ -25,6 +25,9 @@ constexpr std::uint64_t entity_model = 0x6DEF2C9A2589560C, exists = 0xD1F0E9882B
 constexpr std::uint64_t model_valid = 0xF848F103C6D37271, model_vehicle = 0xD21824F5CAB09D98;
 constexpr std::uint64_t model_request = 0x9DB903CF05D701C5, model_loaded = 0x622A2E49ED7C4747;
 constexpr std::uint64_t model_release = 0xD742B065B5269106, collision_request = 0xAF2E76B07C5728E9;
+constexpr std::uint64_t get_mod_item = 0x5F92584040AFFA8B;
+constexpr std::uint64_t remove_mod_item = 0xBAF45734DD937C4E;
+constexpr std::uint32_t tracker_slot = 0x8C570222;
 struct Preset {
     std::uint64_t model;
     const char* internal_name;
@@ -94,11 +97,17 @@ struct Work {
     ULONGLONG started{}, submitted{}, next_poll{};
     std::uint32_t request_id{};
     bool tuner{};
+    bool remove_tracker{};
+    std::uint8_t tracker_remove_attempts{};
+    ULONGLONG tracker_next_attempt{};
     Pool pool{};
     std::vector<std::uint32_t> before;
 } work;
 std::atomic<bool> active{};
-std::atomic<const char*> last_tracker{};
+enum class TrackerResult : std::uint8_t {
+    None, NotChecked, Absent, Detected, Removing, Removed, RemovalFailed, Unavailable
+};
+std::atomic<TrackerResult> last_tracker{};
 bool stopping{};
 
 template<class T> bool read(std::uintptr_t address, T& value) noexcept {
@@ -204,11 +213,24 @@ std::size_t category_count() noexcept { return std::size(categories); }
 Text category_name(std::size_t category) noexcept {
     return categories[category < std::size(categories) ? category : std::size(categories) - 1];
 }
-const char* tracker_status() noexcept { return last_tracker.load(); }
-bool spawn(std::size_t preset, float distance, bool tuner) {
+const char* tracker_status(i18n::Language language) noexcept {
+    Text message{};
+    switch (last_tracker.load()) {
+    case TrackerResult::NotChecked: message = Text::TrackerNotChecked; break;
+    case TrackerResult::Absent: message = Text::TrackerAbsent; break;
+    case TrackerResult::Detected: message = Text::TrackerDetected; break;
+    case TrackerResult::Removing: message = Text::TrackerRemoving; break;
+    case TrackerResult::Removed: message = Text::TrackerRemoved; break;
+    case TrackerResult::RemovalFailed: message = Text::TrackerRemovalFailed; break;
+    case TrackerResult::Unavailable: message = Text::TrackerUnavailable; break;
+    default: return nullptr;
+    }
+    return i18n::utf8(language, message);
+}
+bool spawn(std::size_t preset, float distance, bool tuner, bool remove_tracker) {
     if (!available() || busy() || preset >= preset_count() || !std::isfinite(distance)) return false;
     distance = std::clamp(distance, 5.0f, 30.0f);
-    return game_features::queue_action(Text::ActionQueued, [preset, distance, tuner] {
+    return game_features::queue_action(Text::ActionQueued, [preset, distance, tuner, remove_tracker] {
         if (stopping || busy()) return Text::SpawnBusy;
         const auto ped = invoke<Ped>(get_player, 0);
         if (!ped.IsValid() || !invoke<bool>(exists, ped)) return Text::LocalPlayerNotReady;
@@ -231,7 +253,8 @@ bool spawn(std::size_t preset, float distance, bool tuner) {
             position.y + std::cos(angle) * distance, position.z + 1.0f};
         work.started = GetTickCount64();
         work.tuner = tuner && std::string_view(preset_internal_name(preset)) == "vitello";
-        last_tracker.store(nullptr);
+        work.remove_tracker = remove_tracker;
+        last_tracker.store(TrackerResult::None);
         active.store(true);
         invoke<void>(model_request, model);
         gta6master_log::write("Vehicle model requested: " + std::to_string(model));
@@ -283,19 +306,32 @@ void tick() {
         finish(Text::SpawnAmbiguous);
     }
     else if (match == 1) {
-        constexpr std::uint64_t get_part = 0x5F92584040AFFA8B;
-        if (find_handler(get_part)) {
-            const auto part = invoke<std::uint32_t>(get_part, result, std::uint32_t{0x8C570222});
-            switch (part) {
-            case 0xBCD8A25F: last_tracker.store("Rastreador avanzado"); break;
-            case 0x3A402C7E: last_tracker.store("Rastreador estándar"); break;
-            case 0x499DEBEC: case 0x6CFDDD3E: last_tracker.store("Pieza de rastreador de otro tipo"); break;
-            case 0: last_tracker.store("Lectura cero: ausencia sin confirmar"); break;
-            default: last_tracker.store("Tipo desconocido: consultar WAiNK"); break;
-            }
-            gta6master_log::write("Spawn tracker part: " + std::to_string(part) +
+        if (!find_handler(get_mod_item)) {
+            last_tracker.store(TrackerResult::Unavailable);
+        } else {
+            const auto part = invoke<std::uint32_t>(get_mod_item, result, tracker_slot);
+            gta6master_log::write("Spawn tracker slot item=" + std::to_string(part) +
                 ", request=" + std::to_string(work.request_id) + ", model=" + std::to_string(work.model));
-        } else last_tracker.store("Consulta no disponible");
+            if (!part) {
+                last_tracker.store(work.tracker_remove_attempts ? TrackerResult::Removed : TrackerResult::Absent);
+            } else if (!work.remove_tracker) {
+                last_tracker.store(TrackerResult::Detected);
+            } else if (!find_handler(remove_mod_item)) {
+                last_tracker.store(TrackerResult::Unavailable);
+            } else if (work.tracker_remove_attempts < 5 && now >= work.tracker_next_attempt) {
+                invoke<void>(remove_mod_item, result, part);
+                ++work.tracker_remove_attempts;
+                work.tracker_next_attempt = now + 150;
+                last_tracker.store(TrackerResult::Removing);
+                gta6master_log::write("Requested removal of tracker slot item=" + std::to_string(part) +
+                    ", attempt=" + std::to_string(work.tracker_remove_attempts));
+                return; // Read the slot back on a later script tick before reporting success.
+            } else if (work.tracker_remove_attempts < 5) {
+                return;
+            } else {
+                last_tracker.store(TrackerResult::RemovalFailed);
+            }
+        }
         gta6master_log::write("New matching vehicle detected for request " + std::to_string(work.request_id) +
             ": GUID low=" + std::to_string(result.Low) + ", high=" + std::to_string(result.High));
         finish(Text::SpawnDetected);
