@@ -1,0 +1,51 @@
+#pragma once
+
+// Features ported from ViceMenu (github.com/0x000NULL/vicehook, MIT licence, Copyright (c) 2026
+// Ethan Aldrich). Native ids and argument layouts come from VicHook's NativeDB for the same
+// Scarlett 1.0.2.1 build (data/natives-1794606036.json). All calls run on the game script thread.
+
+#include <optional>
+
+namespace extra_features {
+
+enum class Toggle {
+    PoliceIgnore, EveryoneIgnore, UnlimitedStamina, FastRun, Freeze, SuperJump,
+    ExplosiveAmmo, OneShot,
+    Seatbelt, InvisibleVehicle,
+    NoCops, NoTrains, NoBoats, PedsFlee, FollowPcClock,
+    Count
+};
+
+enum class Action {
+    HealVitals, LaunchUp, BringOtherCharacter, GoToOtherCharacter, EnterNearestVehicle, StepUp, StepDown,
+    SpeedBoost, Stop, VehicleJump, FixTyres, OpenDoors, CloseDoors, LockDoors, UnlockDoors, LightsOn, LightsNormal,
+    Explode, FullRepair,
+    HourForward, HourBack, Morning, Noon, Evening, Midnight, ClearWeatherPersist,
+    ClearArea, ExplosionAhead, ClearScreenEffects, NextRadioTrack, StopCameraShake,
+    PerformancePack,
+    Count
+};
+
+bool available() noexcept;
+bool enabled(Toggle toggle) noexcept;
+void set_enabled(Toggle toggle, bool value) noexcept;
+bool run(Action action);
+bool give_weapon_set(int set);          // 0 basic, 1 gunslinger, 2 heavy, 3 stealth
+void set_fast_run_rate(float rate) noexcept;
+void set_engine_power(float multiplier) noexcept;   // 1 = normal
+void set_traffic_density(float value) noexcept;     // 1 = normal
+void set_ped_density(float value) noexcept;         // 1 = normal
+bool set_gravity(int level);                         // 0 normal .. 3 none
+bool set_rain(float level);
+bool set_wind(float speed);
+
+struct Readout {
+    float x{}, y{}, z{};
+    float speed_kmh{};
+};
+std::optional<Readout> readout() noexcept;           // Updated by tick().
+
+void tick();      // Game script thread only.
+void restore();   // Game script thread only.
+
+} // namespace extra_features

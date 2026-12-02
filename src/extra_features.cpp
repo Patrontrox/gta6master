@@ -1,0 +1,492 @@
+#include "extra_features.hpp"
+
+#include "game_features.hpp"
+#include "logger.hpp"
+#include "native_invoker.hpp"
+#include "trainer_features.hpp"
+
+#include <Windows.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cctype>
+#include <cmath>
+#include <cstdint>
+#include <mutex>
+#include <string>
+
+namespace extra_features {
+namespace {
+
+using native_invoker::Entity;
+using native_invoker::Ped;
+using native_invoker::invoke;
+using native_invoker::find_handler;
+using trainer_features::Vector3;
+using i18n::Text;
+
+// Native ids (VicHook NativeDB, Scarlett 1.0.2.1).
+constexpr std::uint64_t kGetPlayerPed = 0x2DFE46C8D8A0DAA1;
+constexpr std::uint64_t kGetPlayerIndex = 0x26A8372BB81C7A4F;
+constexpr std::uint64_t kDoesEntityExist = 0xD1F0E9882BD42914;
+constexpr std::uint64_t kGetVehiclePedIsUsing = 0xE5D157829F6B52FE;
+constexpr std::uint64_t kGetEntityCoords = 0x6C660BB25792A0F9;
+constexpr std::uint64_t kGetEntitySpeed = 0x5ACC207E04945AEF;
+constexpr std::uint64_t kGetEntityForwardVector = 0xA44F6468DBED263F;
+constexpr std::uint64_t kGetOffsetInWorldCoords = 0x4F1ED7B7E7660CD7;
+constexpr std::uint64_t kSetEntityCoords = 0xF9F5FD94F97BC258;
+constexpr std::uint64_t kSetEntityVelocity = 0x91692E90E3664484;
+constexpr std::uint64_t kSetEntityVisible = 0x37B27ED0E86B4B03;
+constexpr std::uint64_t kFreezeEntityPosition = 0x294E68AB82610485;
+constexpr std::uint64_t kSetEntityHealth = 0x742054EA53D89812;
+constexpr std::uint64_t kGetEntityMaxHealth = 0x92E8F3C3EA28A89F;
+constexpr std::uint64_t kIsEntityAPed = 0xD225B15A307E896E;
+constexpr std::uint64_t kGetVitalMax = 0x9B2B5774602469A3;
+constexpr std::uint64_t kSetVital = 0xC3357AF4A6E5DEC9;
+constexpr std::uint64_t kRestoreStamina = 0x76405DE098A97F2F;
+constexpr std::uint64_t kSecondaryPlayerPed = 0xDA47D31E9BE29968;
+constexpr std::uint64_t kSetPoliceIgnore = 0x3CDC5451252F7504;
+constexpr std::uint64_t kSetEveryoneIgnore = 0x76DA47ADCB9CF589;
+constexpr std::uint64_t kSetMoveRateOverride = 0x5AF5C62EF7A407F0;
+constexpr std::uint64_t kIsPedJumping = 0xFF5F4068312543A6;
+constexpr std::uint64_t kIsPedShooting = 0x32F80E5ECB9E97D7;
+constexpr std::uint64_t kFreeAimingAt = 0xF47CF152597E83EE;
+constexpr std::uint64_t kAddExplosion = 0x6256DACF8290A709;
+constexpr std::uint64_t kGiveWeaponCollection = 0x338DA2FB7665FB50;
+constexpr std::uint64_t kKnockOffVehicle = 0xE4B883B7859ACA96;
+constexpr std::uint64_t kGetClosestVehicle = 0xC9BAE7E4AD0BA2FC;
+constexpr std::uint64_t kSetPedIntoVehicle = 0x61E3F9C208A4F29D;
+constexpr std::uint64_t kSetForwardSpeed = 0x60ED09180606D50B;
+constexpr std::uint64_t kSetTyreFixed = 0xE96DF8FD94B93678;
+constexpr std::uint64_t kSetDoorOpen = 0x5B98DBEDAAF31C6D;
+constexpr std::uint64_t kSetDoorsShut = 0xA4EE0DA55B00329B;
+constexpr std::uint64_t kSetDoorsLocked = 0xF8A2AA2669087595;
+constexpr std::uint64_t kSetLights = 0x6AD351829D60F5F1;
+constexpr std::uint64_t kExplodeVehicle = 0x13A896288A231261;
+constexpr std::uint64_t kSetVehicleFixed = 0x562E51A9867EED7D;
+constexpr std::uint64_t kSetEngineHealth = 0x74B9AB107423A466;
+constexpr std::uint64_t kSetBodyHealth = 0x0D73985FAA33551B;
+constexpr std::uint64_t kSetPetrolTankHealth = 0x1C4136B3954D6E71;
+constexpr std::uint64_t kSetDirtLevel = 0x116EA2F58A73CB9F;
+constexpr std::uint64_t kCheatPowerIncrease = 0xAD41E5E73182066B;
+constexpr std::uint64_t kGetClockHours = 0x3D4E6E6637D30DF7;
+constexpr std::uint64_t kGetClockMinutes = 0x47DC2440B1E9DDCE;
+constexpr std::uint64_t kSetClockTime = 0x04D21127C5AD3A60;
+constexpr std::uint64_t kClearWeatherPersist = 0xECE1B51627A201A3;
+constexpr std::uint64_t kSetRain = 0xD97CF029E6C203FA;
+constexpr std::uint64_t kSetWindSpeed = 0x23FB56602FF3D27D;
+constexpr std::uint64_t kSetGravityLevel = 0x469B4D7149A5CD26;
+constexpr std::uint64_t kClearArea = 0x15882A4EC477D569;
+constexpr std::uint64_t kClearTimecycleModifier = 0x29CB6E04F1C0B50D;
+constexpr std::uint64_t kSkipRadioForward = 0x71D163DA92244226;
+constexpr std::uint64_t kStopCamShaking = 0x6F049A061F21BC2D;
+constexpr std::uint64_t kVehicleDensity = 0x03D84ECC9F9C8B14;
+constexpr std::uint64_t kRandomVehicleDensity = 0x6F1E15F3E06E2BBB;
+constexpr std::uint64_t kParkedVehicleDensity = 0xC729E2B501205689;
+constexpr std::uint64_t kPedDensity = 0x20E10293D13ADD21;
+constexpr std::uint64_t kScenarioPedDensity = 0x5E3FC76785AA9EBC;
+constexpr std::uint64_t kCreateRandomCops = 0xFDB2AC92EFD1974D;
+constexpr std::uint64_t kRandomTrains = 0x817D5675EEA93911;
+constexpr std::uint64_t kRandomBoats = 0xB1C924780BB2BB92;
+constexpr std::uint64_t kAllPedsFleeThisFrame = 0xD0E214F52A3E6759;
+constexpr std::uint64_t kModAdd = 0xF8D9720AB9633C40;
+
+// Performance pack. Categories are joaat(slot name); parts are the upgrade words that
+// Save Garage documents for every vehicle class. Nitro (boost) is the part the trainer already installs.
+struct PerformancePart {
+    std::uint32_t category;
+    std::uint32_t part;
+    const char* name;
+};
+constexpr PerformancePart kPerformance[]{
+    {0xDA2AA669, 0x03B0DBD7, "turbo (induction)"},
+    {0x03BC4FB4, 0x20D4DD0A, "transmission"},
+    {0xCF237743, 0x587B20F4, "nitrous (boost)"},
+};
+
+constexpr const char* kWeaponSets[]{"loadout_cheat_basic_weapons", "loadout_cheat_gunslinger_weapons",
+    "loadout_cheat_heavy_weapons", "loadout_cheat_stealth_weapons"};
+
+std::uint32_t joaat(const char* text) noexcept {
+    std::uint32_t hash = 0;
+    for (; *text; ++text) {
+        hash += static_cast<std::uint8_t>(std::tolower(static_cast<unsigned char>(*text)));
+        hash += hash << 10;
+        hash ^= hash >> 6;
+    }
+    hash += hash << 3;
+    hash ^= hash >> 11;
+    hash += hash << 15;
+    return hash;
+}
+
+constexpr auto kToggleCount = static_cast<std::size_t>(Toggle::Count);
+std::atomic<bool> g_wanted[kToggleCount]{};
+bool g_applied[kToggleCount]{};   // Script thread only: what tick() last applied.
+std::atomic<float> g_run_rate{1.5f};
+std::atomic<float> g_power{1.0f};
+std::atomic<float> g_traffic{1.0f};
+std::atomic<float> g_peds{1.0f};
+float g_applied_power{1.0f};
+bool g_jump_boosted{};
+ULONGLONG g_next_slow{};
+Entity g_last_vehicle{};
+
+std::mutex g_readout_mutex;
+std::optional<Readout> g_readout;
+
+struct PackCheck {
+    Entity vehicle;
+    ULONGLONG at;
+};
+std::optional<PackCheck> g_pack_check;
+
+bool on(Toggle toggle) noexcept { return g_wanted[static_cast<std::size_t>(toggle)].load(std::memory_order_acquire); }
+
+Ped player() { return invoke<Ped>(kGetPlayerPed, std::int32_t{0}); }
+Entity vehicle_of(Ped ped) { return invoke<Entity>(kGetVehiclePedIsUsing, ped, false); }
+Entity mover(Ped ped) {
+    const auto vehicle = vehicle_of(ped);
+    return vehicle.IsValid() ? vehicle : ped;
+}
+void place(Entity entity, Vector3 position) {
+    invoke<void>(kSetEntityCoords, entity, position, false, false, false, false, -1.0f);
+}
+Vector3 offset(Entity entity, float x, float y, float z) {
+    return invoke<Vector3>(kGetOffsetInWorldCoords, entity, Vector3{x, y, z});
+}
+void launch(Entity entity, float forward, float up) {
+    const auto direction = invoke<Vector3>(kGetEntityForwardVector, entity);
+    invoke<void>(kSetEntityVelocity, entity, Vector3{direction.x * forward, direction.y * forward, up});
+}
+void full_repair(Entity vehicle) {
+    invoke<void>(kSetVehicleFixed, vehicle);
+    invoke<void>(kSetEngineHealth, vehicle, 1000.0f);
+    invoke<void>(kSetBodyHealth, vehicle, 1000.0f);
+    invoke<void>(kSetPetrolTankHealth, vehicle, 1000.0f);
+    invoke<void>(kSetDirtLevel, vehicle, 0.0f);
+}
+
+// Undo a held toggle once when it is switched off.
+void release(Toggle toggle, Ped ped) {
+    const auto vehicle = vehicle_of(ped);
+    switch (toggle) {
+    case Toggle::PoliceIgnore: invoke<void>(kSetPoliceIgnore, ped, false); break;
+    case Toggle::EveryoneIgnore: invoke<void>(kSetEveryoneIgnore, ped, false); break;
+    case Toggle::FastRun: invoke<void>(kSetMoveRateOverride, ped, 1.0f); break;
+    case Toggle::Freeze: invoke<void>(kFreezeEntityPosition, ped, false); break;
+    case Toggle::Seatbelt: invoke<void>(kKnockOffVehicle, ped, std::int32_t{0}); break;
+    case Toggle::InvisibleVehicle:
+        if (vehicle.IsValid()) invoke<void>(kSetEntityVisible, vehicle, true);
+        if (g_last_vehicle.IsValid() && invoke<bool>(kDoesEntityExist, g_last_vehicle))
+            invoke<void>(kSetEntityVisible, g_last_vehicle, true);
+        break;
+    case Toggle::NoCops: invoke<void>(kCreateRandomCops, true); break;
+    case Toggle::NoTrains: invoke<void>(kRandomTrains, true); break;
+    case Toggle::NoBoats: invoke<void>(kRandomBoats, true); break;
+    default: break;
+    }
+}
+
+void aimed_shots(Ped ped) {
+    if (!invoke<bool>(kIsPedShooting, ped)) return;
+    alignas(16) Entity target{};
+    const auto index = invoke<std::int32_t>(kGetPlayerIndex);
+    if (!invoke<bool>(kFreeAimingAt, index, reinterpret_cast<std::uint64_t>(&target)) || !target.IsValid()) return;
+    if (on(Toggle::OneShot) && invoke<bool>(kIsEntityAPed, target))
+        invoke<void>(kSetEntityHealth, target, std::int32_t{0}, ped, false, false);
+    if (on(Toggle::ExplosiveAmmo))
+        invoke<void>(kAddExplosion, invoke<Vector3>(kGetEntityCoords, target, false), std::int32_t{2}, 1.0f, true, false, 0.5f);
+}
+
+void check_performance_pack() {
+    if (!g_pack_check || GetTickCount64() < g_pack_check->at) return;
+    const auto vehicle = g_pack_check->vehicle;
+    g_pack_check.reset();
+    if (!invoke<bool>(kDoesEntityExist, vehicle)) return;
+    int installed = 0;
+    for (const auto& item : kPerformance) {
+        std::uint32_t part{};
+        const bool ok = trainer_features::read_vehicle_part(vehicle, item.category, part) && part == item.part;
+        installed += ok;
+        gta6master_log::write(std::string("Performance pack: ") + item.name + (ok ? " installed." : " not confirmed."));
+    }
+    game_features::report_status(installed == static_cast<int>(std::size(kPerformance))
+        ? Text::PerformanceInstalled : installed ? Text::PerformancePartial : Text::PerformanceFailed);
+}
+
+Text perform(Action action) {
+    const auto ped = player();
+    if (!ped.IsValid() || !invoke<bool>(kDoesEntityExist, ped)) return Text::LocalPlayerNotReady;
+    const auto vehicle = vehicle_of(ped);
+    const auto need_vehicle = [&] { return !vehicle.IsValid(); };
+    switch (action) {
+    case Action::HealVitals: {
+        invoke<void>(kSetEntityHealth, ped, invoke<std::int32_t>(kGetEntityMaxHealth, ped, false), Entity{}, false, false);
+        for (std::int32_t i = 0; i < 6; ++i) {
+            const auto maximum = invoke<float>(kGetVitalMax, ped, i);
+            if (std::isfinite(maximum) && maximum > 0) invoke<void>(kSetVital, ped, maximum, i);
+        }
+        return Text::ExtraDone;
+    }
+    case Action::LaunchUp: launch(ped, 0.0f, 25.0f); return Text::ExtraDone;
+    case Action::BringOtherCharacter: {
+        const auto other = invoke<Ped>(kSecondaryPlayerPed);
+        if (!other.IsValid()) return Text::OtherCharacterUnavailable;
+        place(other, offset(ped, 0.0f, 2.5f, 0.0f));
+        return Text::ExtraDone;
+    }
+    case Action::GoToOtherCharacter: {
+        const auto other = invoke<Ped>(kSecondaryPlayerPed);
+        if (!other.IsValid()) return Text::OtherCharacterUnavailable;
+        const auto position = invoke<Vector3>(kGetEntityCoords, other, false);
+        if (!std::isfinite(position.z) || position.z < -100.0f || position.z > 3000.0f) return Text::OtherCharacterUnavailable;
+        place(mover(ped), offset(other, 0.0f, -2.5f, 0.0f));
+        return Text::ExtraDone;
+    }
+    case Action::EnterNearestVehicle: {
+        const auto position = invoke<Vector3>(kGetEntityCoords, ped, false);
+        const auto nearest = invoke<Entity>(kGetClosestVehicle, position, 50.0f, std::uint32_t{0}, std::int32_t{70});
+        if (!nearest.IsValid()) return Text::NoNearbyVehicle;
+        invoke<void>(kSetPedIntoVehicle, ped, nearest, std::int32_t{-1});
+        return Text::ExtraDone;
+    }
+    case Action::StepUp: place(mover(ped), offset(mover(ped), 0.0f, 0.0f, 5.0f)); return Text::ExtraDone;
+    case Action::StepDown: place(mover(ped), offset(mover(ped), 0.0f, 0.0f, -5.0f)); return Text::ExtraDone;
+    case Action::SpeedBoost:
+        if (need_vehicle()) return Text::VehicleRequired;
+        invoke<void>(kSetForwardSpeed, vehicle, invoke<float>(kGetEntitySpeed, vehicle) + 15.0f, false);
+        return Text::ExtraDone;
+    case Action::Stop:
+        if (need_vehicle()) return Text::VehicleRequired;
+        invoke<void>(kSetForwardSpeed, vehicle, 0.0f, false);
+        return Text::ExtraDone;
+    case Action::VehicleJump:
+        if (need_vehicle()) return Text::VehicleRequired;
+        launch(vehicle, invoke<float>(kGetEntitySpeed, vehicle), 9.0f);
+        return Text::ExtraDone;
+    case Action::FixTyres:
+        if (need_vehicle()) return Text::VehicleRequired;
+        for (std::int32_t tyre = 0; tyre < 8; ++tyre) invoke<void>(kSetTyreFixed, vehicle, tyre);
+        return Text::ExtraDone;
+    case Action::OpenDoors:
+        if (need_vehicle()) return Text::VehicleRequired;
+        for (std::int32_t door = 0; door < 6; ++door) invoke<void>(kSetDoorOpen, vehicle, door, false, false);
+        return Text::ExtraDone;
+    case Action::CloseDoors:
+        if (need_vehicle()) return Text::VehicleRequired;
+        invoke<void>(kSetDoorsShut, vehicle, false);
+        return Text::ExtraDone;
+    case Action::LockDoors:
+        if (need_vehicle()) return Text::VehicleRequired;
+        invoke<void>(kSetDoorsLocked, vehicle, std::int32_t{2});
+        return Text::ExtraDone;
+    case Action::UnlockDoors:
+        if (need_vehicle()) return Text::VehicleRequired;
+        invoke<void>(kSetDoorsLocked, vehicle, std::int32_t{1});
+        return Text::ExtraDone;
+    case Action::LightsOn:
+        if (need_vehicle()) return Text::VehicleRequired;
+        invoke<void>(kSetLights, vehicle, std::int32_t{3});
+        return Text::ExtraDone;
+    case Action::LightsNormal:
+        if (need_vehicle()) return Text::VehicleRequired;
+        invoke<void>(kSetLights, vehicle, std::int32_t{0});
+        return Text::ExtraDone;
+    case Action::Explode:
+        if (need_vehicle()) return Text::VehicleRequired;
+        invoke<void>(kExplodeVehicle, vehicle, true, false, Entity{});
+        return Text::ExtraDone;
+    case Action::FullRepair:
+        if (need_vehicle()) return Text::VehicleRequired;
+        full_repair(vehicle);
+        return Text::ExtraDone;
+    case Action::HourForward:
+    case Action::HourBack: {
+        const int step = action == Action::HourForward ? 1 : -1;
+        const int hour = ((invoke<std::int32_t>(kGetClockHours) + step) % 24 + 24) % 24;
+        invoke<void>(kSetClockTime, std::int32_t{hour}, invoke<std::int32_t>(kGetClockMinutes), std::int32_t{0}, false);
+        return Text::ExtraDone;
+    }
+    case Action::Morning: invoke<void>(kSetClockTime, 7, 0, 0, false); return Text::ExtraDone;
+    case Action::Noon: invoke<void>(kSetClockTime, 12, 0, 0, false); return Text::ExtraDone;
+    case Action::Evening: invoke<void>(kSetClockTime, 19, 0, 0, false); return Text::ExtraDone;
+    case Action::Midnight: invoke<void>(kSetClockTime, 0, 0, 0, false); return Text::ExtraDone;
+    case Action::ClearWeatherPersist: invoke<void>(kClearWeatherPersist); return Text::ExtraDone;
+    case Action::ClearArea:
+        invoke<void>(kClearArea, invoke<Vector3>(kGetEntityCoords, ped, false), 50.0f, std::int32_t{0});
+        return Text::ExtraDone;
+    case Action::ExplosionAhead:
+        invoke<void>(kAddExplosion, offset(ped, 0.0f, 12.0f, 0.0f), std::int32_t{2}, 1.0f, true, false, 1.0f);
+        return Text::ExtraDone;
+    case Action::ClearScreenEffects: invoke<void>(kClearTimecycleModifier); return Text::ExtraDone;
+    case Action::NextRadioTrack: invoke<void>(kSkipRadioForward); return Text::ExtraDone;
+    case Action::StopCameraShake: invoke<void>(kStopCamShaking, true); return Text::ExtraDone;
+    case Action::PerformancePack: {
+        if (need_vehicle()) return Text::VehicleRequired;
+        if (!find_handler(kModAdd)) return Text::PerformanceFailed;
+        for (const auto& item : kPerformance) {
+            std::uint32_t current{};
+            if (trainer_features::read_vehicle_part(vehicle, item.category, current) && current == item.part) continue;
+            invoke<void>(kModAdd, vehicle, item.part);
+        }
+        // Parts are applied asynchronously: read them back a moment later.
+        g_pack_check = PackCheck{vehicle, GetTickCount64() + 1500};
+        return Text::PerformanceInstalling;
+    }
+    default: return Text::ActionFailed;
+    }
+}
+
+} // namespace
+
+bool available() noexcept {
+    return native_invoker::ready() && find_handler(kGetPlayerPed) && find_handler(kGetVehiclePedIsUsing);
+}
+
+bool enabled(Toggle toggle) noexcept { return toggle < Toggle::Count && on(toggle); }
+
+void set_enabled(Toggle toggle, bool value) noexcept {
+    if (toggle >= Toggle::Count) return;
+    g_wanted[static_cast<std::size_t>(toggle)].store(value, std::memory_order_release);
+}
+
+bool run(Action action) {
+    if (!available()) return false;
+    return game_features::queue_action(Text::ActionQueued, [action] { return perform(action); });
+}
+
+bool give_weapon_set(int set) {
+    if (!available() || set < 0 || set >= static_cast<int>(std::size(kWeaponSets)) || !find_handler(kGiveWeaponCollection))
+        return false;
+    return game_features::queue_action(Text::ActionQueued, [set] {
+        const auto ped = player();
+        if (!ped.IsValid()) return Text::LocalPlayerNotReady;
+        invoke<void>(kGiveWeaponCollection, ped, joaat(kWeaponSets[set]), joaat("loadout"));
+        return Text::WeaponSetGiven;
+    });
+}
+
+void set_fast_run_rate(float rate) noexcept { g_run_rate.store(std::clamp(rate, 1.0f, 3.0f)); }
+void set_engine_power(float multiplier) noexcept { g_power.store(std::clamp(multiplier, 1.0f, 50.0f)); }
+void set_traffic_density(float value) noexcept { g_traffic.store(std::clamp(value, 0.0f, 2.0f)); }
+void set_ped_density(float value) noexcept { g_peds.store(std::clamp(value, 0.0f, 2.0f)); }
+
+bool set_gravity(int level) {
+    if (!available()) return false;
+    level = std::clamp(level, 0, 3);
+    return game_features::queue_action(Text::ActionQueued, [level] {
+        invoke<void>(kSetGravityLevel, std::int32_t{level});
+        return Text::ExtraDone;
+    });
+}
+
+bool set_rain(float level) {
+    if (!available()) return false;
+    return game_features::queue_action(Text::ActionQueued, [level] {
+        invoke<void>(kSetRain, std::clamp(level, 0.0f, 1.0f));
+        return Text::ExtraDone;
+    });
+}
+
+bool set_wind(float speed) {
+    if (!available()) return false;
+    return game_features::queue_action(Text::ActionQueued, [speed] {
+        invoke<void>(kSetWindSpeed, std::clamp(speed, 0.0f, 12.0f));
+        return Text::ExtraDone;
+    });
+}
+
+std::optional<Readout> readout() noexcept {
+    std::lock_guard lock(g_readout_mutex);
+    return g_readout;
+}
+
+void tick() {
+    if (!available()) return;
+    check_performance_pack();
+    const auto ped = player();
+    if (!ped.IsValid() || !invoke<bool>(kDoesEntityExist, ped)) return;
+    const auto vehicle = vehicle_of(ped);
+
+    // Switched-off toggles are undone once.
+    for (std::size_t i = 0; i < kToggleCount; ++i) {
+        const bool wanted = g_wanted[i].load(std::memory_order_acquire);
+        if (g_applied[i] && !wanted) release(static_cast<Toggle>(i), ped);
+        g_applied[i] = wanted;
+    }
+
+    // Every script update: "this frame" natives and input-driven effects.
+    if (on(Toggle::FastRun)) invoke<void>(kSetMoveRateOverride, ped, g_run_rate.load());
+    const float traffic = g_traffic.load();
+    if (traffic != 1.0f) {
+        invoke<void>(kVehicleDensity, traffic);
+        invoke<void>(kRandomVehicleDensity, traffic);
+        invoke<void>(kParkedVehicleDensity, traffic);
+    }
+    const float peds = g_peds.load();
+    if (peds != 1.0f) {
+        invoke<void>(kPedDensity, peds);
+        invoke<void>(kScenarioPedDensity, peds);
+    }
+    if (on(Toggle::PedsFlee)) invoke<void>(kAllPedsFleeThisFrame, ped);
+    if (on(Toggle::SuperJump)) {
+        const bool jumping = invoke<bool>(kIsPedJumping, ped);
+        if (jumping && !g_jump_boosted) launch(ped, 8.0f, 16.0f);
+        g_jump_boosted = jumping;
+    }
+    if (on(Toggle::ExplosiveAmmo) || on(Toggle::OneShot)) aimed_shots(ped);
+    const float power = g_power.load();
+    if (vehicle.IsValid() && (power != 1.0f || g_applied_power != 1.0f)) {
+        invoke<void>(kCheatPowerIncrease, vehicle, power);
+        g_applied_power = power;
+    }
+
+    // Every 500 ms: state the game's own scripts reset from time to time.
+    const auto now = GetTickCount64();
+    if (now < g_next_slow) return;
+    g_next_slow = now + 500;
+    {
+        const auto entity = vehicle.IsValid() ? vehicle : ped;
+        const auto position = invoke<Vector3>(kGetEntityCoords, entity, false);
+        const auto speed = invoke<float>(kGetEntitySpeed, entity);
+        std::lock_guard lock(g_readout_mutex);
+        if (std::isfinite(position.x) && std::isfinite(speed))
+            g_readout = Readout{position.x, position.y, position.z, speed * 3.6f};
+    }
+    if (on(Toggle::PoliceIgnore)) invoke<void>(kSetPoliceIgnore, ped, true);
+    if (on(Toggle::EveryoneIgnore)) invoke<void>(kSetEveryoneIgnore, ped, true);
+    if (on(Toggle::UnlimitedStamina)) invoke<void>(kRestoreStamina, ped, 100.0f);
+    if (on(Toggle::Freeze)) invoke<void>(kFreezeEntityPosition, ped, true);
+    if (on(Toggle::Seatbelt)) invoke<void>(kKnockOffVehicle, ped, std::int32_t{1});
+    if (on(Toggle::InvisibleVehicle) && vehicle.IsValid()) {
+        invoke<void>(kSetEntityVisible, vehicle, false);
+        if (g_last_vehicle.IsValid() && !(g_last_vehicle == vehicle) && invoke<bool>(kDoesEntityExist, g_last_vehicle))
+            invoke<void>(kSetEntityVisible, g_last_vehicle, true);
+    }
+    if (vehicle.IsValid()) g_last_vehicle = vehicle;
+    if (on(Toggle::NoCops)) invoke<void>(kCreateRandomCops, false);
+    if (on(Toggle::NoTrains)) invoke<void>(kRandomTrains, false);
+    if (on(Toggle::NoBoats)) invoke<void>(kRandomBoats, false);
+    if (on(Toggle::FollowPcClock)) {
+        SYSTEMTIME time{};
+        GetLocalTime(&time);
+        invoke<void>(kSetClockTime, std::int32_t{time.wHour}, std::int32_t{time.wMinute}, std::int32_t{time.wSecond}, false);
+    }
+}
+
+void restore() {
+    const auto ped = player();
+    for (std::size_t i = 0; i < kToggleCount; ++i) {
+        g_wanted[i].store(false);
+        if (g_applied[i] && ped.IsValid()) release(static_cast<Toggle>(i), ped);
+        g_applied[i] = false;
+    }
+    if (g_applied_power != 1.0f && ped.IsValid()) {
+        const auto vehicle = vehicle_of(ped);
+        if (vehicle.IsValid()) invoke<void>(kCheatPowerIncrease, vehicle, 1.0f);
+    }
+    g_pack_check.reset();
+}
+
+} // namespace extra_features

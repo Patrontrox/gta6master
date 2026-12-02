@@ -8,6 +8,7 @@
 #include "trainer_features.hpp"
 #include "player_progress.hpp"
 #include "vehicle_spawn.hpp"
+#include "extra_features.hpp"
 
 #include <d3d11.h>
 #include <wrl/client.h>
@@ -639,6 +640,17 @@ private:
         ImGui::PopStyleColor();
     }
 
+    void extra_toggle(extra_features::Toggle feature, Text label) {
+        bool value = extra_features::enabled(feature);
+        ImGui::BeginDisabled(!extra_features::available());
+        if (toggle(text(label), &value)) extra_features::set_enabled(feature, value);
+        ImGui::EndDisabled();
+    }
+
+    void extra_button(extra_features::Action action, Text label, int columns, int index) {
+        if (grid_button(text(label), columns, index, extra_features::available())) extra_features::run(action);
+    }
+
     void player_toggle(trainer_features::Toggle feature, Text label) {
         bool value = trainer_features::enabled(feature);
         ImGui::BeginDisabled(!trainer_features::available(feature));
@@ -736,7 +748,13 @@ private:
     }
 
     void draw_dashboard() {
-        if (begin_card(text(Text::StatusOverview))) draw_vitals();
+        if (begin_card(text(Text::StatusOverview))) {
+            draw_vitals();
+            if (const auto readout = extra_features::readout()) {
+                ImGui::TextDisabled(text(Text::PositionReadout), readout->x, readout->y, readout->z);
+                ImGui::TextDisabled(text(Text::SpeedReadout), readout->speed_kmh);
+            }
+        }
         end_card();
         if (begin_card(text(Text::QuickActions))) {
             int i = 0;
@@ -758,6 +776,9 @@ private:
                 vehicle_spawn::make_current_vehicle_owned();
             if (grid_button(text(Text::RemoveCurrentTracker), 3, i++, vehicle_spawn::tracker_tools_available()))
                 vehicle_spawn::remove_current_tracker();
+            extra_button(extra_features::Action::PerformancePack, Text::PerformanceSection, 3, i++);
+            extra_button(extra_features::Action::FullRepair, Text::FullRepair, 3, i++);
+            extra_button(extra_features::Action::EnterNearestVehicle, Text::EnterNearestVehicle, 3, i++);
         }
         end_card();
         if (begin_card(text(Text::QuickToggles))) {
@@ -813,6 +834,25 @@ private:
                     trainer_features::set_noclip_speed(noclip_speed_);
                 hint(text(Text::NoclipHelp));
             }
+        }
+        end_card();
+        if (begin_card(text(Text::ExtrasSection))) {
+            using extra_features::Action;
+            using extra_features::Toggle;
+            int i = 0;
+            extra_button(Action::HealVitals, Text::HealVitals, 2, i++);
+            extra_button(Action::LaunchUp, Text::LaunchUp, 2, i++);
+            extra_button(Action::BringOtherCharacter, Text::BringOtherCharacter, 2, i++);
+            extra_button(Action::GoToOtherCharacter, Text::GoToOtherCharacter, 2, i++);
+            extra_toggle(Toggle::PoliceIgnore, Text::PoliceIgnore);
+            extra_toggle(Toggle::EveryoneIgnore, Text::EveryoneIgnore);
+            extra_toggle(Toggle::UnlimitedStamina, Text::UnlimitedStamina);
+            extra_toggle(Toggle::SuperJump, Text::SuperJump);
+            extra_toggle(Toggle::Freeze, Text::FreezePlayer);
+            extra_toggle(Toggle::FastRun, Text::FastRun);
+            if (extra_features::enabled(Toggle::FastRun) &&
+                ImGui::SliderFloat(text(Text::RunSpeed), &run_rate_, 1.25f, 3.0f, "x%.2f"))
+                extra_features::set_fast_run_rate(run_rate_);
         }
         end_card();
         if (begin_card(text(Text::WantedSection))) {
@@ -971,6 +1011,36 @@ private:
             automation_toggle(game_features::Automation::AutoClean, Text::AutoClean);
         }
         end_card();
+        if (begin_card(text(Text::PerformanceSection))) {
+            ImGui::BeginDisabled(!extra_features::available());
+            if (ImGui::Button(text(Text::PerformancePack), ImVec2(-1, 40 * dpi_scale_)))
+                extra_features::run(extra_features::Action::PerformancePack);
+            ImGui::EndDisabled();
+            hint(text(Text::PerformanceHelp));
+            ImGui::SetNextItemWidth(260 * dpi_scale_);
+            if (ImGui::SliderFloat(text(Text::EnginePower), &engine_power_, 1.0f, 50.0f, "x%.0f", ImGuiSliderFlags_Logarithmic))
+                extra_features::set_engine_power(engine_power_);
+        }
+        end_card();
+        if (begin_card(text(Text::VehicleControls))) {
+            using extra_features::Action;
+            int i = 0;
+            extra_button(Action::FullRepair, Text::FullRepair, 3, i++);
+            extra_button(Action::FixTyres, Text::FixTyres, 3, i++);
+            extra_button(Action::SpeedBoost, Text::SpeedBoost, 3, i++);
+            extra_button(Action::Stop, Text::StopVehicle, 3, i++);
+            extra_button(Action::VehicleJump, Text::VehicleJump, 3, i++);
+            extra_button(Action::Explode, Text::ExplodeVehicle, 3, i++);
+            extra_button(Action::OpenDoors, Text::OpenDoors, 3, i++);
+            extra_button(Action::CloseDoors, Text::CloseDoors, 3, i++);
+            extra_button(Action::LockDoors, Text::LockDoors, 3, i++);
+            extra_button(Action::UnlockDoors, Text::UnlockDoors, 3, i++);
+            extra_button(Action::LightsOn, Text::LightsOn, 3, i++);
+            extra_button(Action::LightsNormal, Text::LightsNormal, 3, i++);
+            extra_toggle(extra_features::Toggle::Seatbelt, Text::Seatbelt);
+            extra_toggle(extra_features::Toggle::InvisibleVehicle, Text::InvisibleVehicle);
+        }
+        end_card();
         if (begin_card(text(Text::VehicleUpgrades))) {
             player_toggle(trainer_features::Toggle::BulletproofTyres, Text::BulletproofTyres);
             player_toggle(trainer_features::Toggle::VehicleInvincible, Text::VehicleInvincibility);
@@ -1076,6 +1146,22 @@ private:
         end_card();
         if (begin_card(plain(Text::WeaponsTab).c_str())) draw_weapon_acquisition();
         end_card();
+        if (begin_card(text(Text::CombatSection))) {
+            extra_toggle(extra_features::Toggle::ExplosiveAmmo, Text::ExplosiveAmmo);
+            extra_toggle(extra_features::Toggle::OneShot, Text::OneShotKill);
+            const Text sets[]{Text::WeaponSetBasic, Text::WeaponSetGunslinger, Text::WeaponSetHeavy, Text::WeaponSetStealth};
+            ImGui::SetNextItemWidth(200 * dpi_scale_);
+            if (ImGui::BeginCombo(text(Text::WeaponSet), text(sets[weapon_set_]))) {
+                for (int i = 0; i < 4; ++i)
+                    if (ImGui::Selectable(text(sets[i]), weapon_set_ == i)) weapon_set_ = i;
+                ImGui::EndCombo();
+            }
+            ImGui::SameLine();
+            ImGui::BeginDisabled(!extra_features::available());
+            if (ImGui::Button(text(Text::GiveWeaponSet))) extra_features::give_weapon_set(weapon_set_);
+            ImGui::EndDisabled();
+        }
+        end_card();
         if (begin_card(text(Text::AmmoSection))) {
             ImGui::BeginDisabled(!game_features::ammo_refill_available());
             if (ImGui::Button(text(Text::RefillCurrentWeapon))) game_features::refill_current_weapon();
@@ -1099,7 +1185,70 @@ private:
                 game_features::teleport_forward(tp_forward_distance_);
             if (grid_button(text(Text::TeleportBack), 3, i++, game_features::previous_position_available()))
                 game_features::teleport_to_previous_position();
+            extra_button(extra_features::Action::EnterNearestVehicle, Text::EnterNearestVehicle, 3, i++);
+            extra_button(extra_features::Action::StepUp, Text::StepUp, 3, i++);
+            extra_button(extra_features::Action::StepDown, Text::StepDown, 3, i++);
             if (trainer_features::teleport_busy() && ImGui::Button(text(Text::CancelTeleport))) trainer_features::cancel_teleport();
+        }
+        end_card();
+    }
+
+    void draw_world_extras() {
+        using extra_features::Action;
+        using extra_features::Toggle;
+        if (begin_card(text(Text::TimeShortcuts))) {
+            int i = 0;
+            extra_button(Action::HourBack, Text::HourBack, 3, i++);
+            extra_button(Action::HourForward, Text::HourForward, 3, i++);
+            extra_button(Action::Morning, Text::Morning, 3, i++);
+            extra_button(Action::Noon, Text::Noon, 3, i++);
+            extra_button(Action::Evening, Text::Evening, 3, i++);
+            extra_button(Action::Midnight, Text::Midnight, 3, i++);
+            extra_toggle(Toggle::FollowPcClock, Text::FollowPcClock);
+        }
+        end_card();
+        if (begin_card(text(Text::WorldSection))) {
+            ImGui::SetNextItemWidth(240 * dpi_scale_);
+            if (ImGui::SliderFloat(text(Text::TrafficDensity), &traffic_density_, 0.0f, 2.0f, "x%.2f"))
+                extra_features::set_traffic_density(traffic_density_);
+            ImGui::SetNextItemWidth(240 * dpi_scale_);
+            if (ImGui::SliderFloat(text(Text::PedDensity), &ped_density_, 0.0f, 2.0f, "x%.2f"))
+                extra_features::set_ped_density(ped_density_);
+            extra_toggle(Toggle::NoCops, Text::NoCops);
+            extra_toggle(Toggle::NoTrains, Text::NoTrains);
+            extra_toggle(Toggle::NoBoats, Text::NoBoats);
+            extra_toggle(Toggle::PedsFlee, Text::PedsFlee);
+            const Text gravity[]{Text::GravityNormal, Text::GravityLow, Text::GravityVeryLow, Text::GravityNone};
+            ImGui::SetNextItemWidth(240 * dpi_scale_);
+            if (ImGui::BeginCombo(text(Text::Gravity), text(gravity[gravity_]))) {
+                for (int g = 0; g < 4; ++g)
+                    if (ImGui::Selectable(text(gravity[g]), gravity_ == g)) {
+                        gravity_ = g;
+                        extra_features::set_gravity(g);
+                    }
+                ImGui::EndCombo();
+            }
+            ImGui::SetNextItemWidth(240 * dpi_scale_);
+            ImGui::SliderFloat(text(Text::Rain), &rain_, 0.0f, 1.0f, "%.2f");
+            ImGui::SetNextItemWidth(240 * dpi_scale_);
+            ImGui::SliderFloat(text(Text::WindSpeed), &wind_, 0.0f, 12.0f, "%.0f");
+            ImGui::BeginDisabled(!extra_features::available());
+            if (ImGui::Button(text(Text::ApplyRainWind))) {
+                extra_features::set_rain(rain_);
+                extra_features::set_wind(wind_);
+            }
+            ImGui::EndDisabled();
+            int i = 0;
+            extra_button(Action::ClearWeatherPersist, Text::ClearWeatherPersist, 3, i++);
+            extra_button(Action::ClearArea, Text::ClearArea, 3, i++);
+            extra_button(Action::ExplosionAhead, Text::ExplosionAhead, 3, i++);
+        }
+        end_card();
+        if (begin_card(text(Text::MiscSection))) {
+            int i = 0;
+            extra_button(Action::ClearScreenEffects, Text::ClearScreenEffects, 3, i++);
+            extra_button(Action::NextRadioTrack, Text::NextRadioTrack, 3, i++);
+            extra_button(Action::StopCameraShake, Text::StopCameraShake, 3, i++);
         }
         end_card();
     }
@@ -1328,6 +1477,7 @@ private:
                 if (world_features::clock_frozen()) world_features::set_clock_freeze(true, clock_hour_, clock_minute_);
             }
             end_card();
+            draw_world_extras();
             break;
         case Page::Automation: draw_automation(); break;
         case Page::Scripts: draw_scripts(); break;
@@ -1401,6 +1551,14 @@ private:
     float grid_width_{};
     float tp_forward_distance_{10.0f};
     bool spawn_make_owned_{true};
+    float run_rate_{1.5f};
+    float engine_power_{1.0f};
+    float traffic_density_{1.0f};
+    float ped_density_{1.0f};
+    float rain_{};
+    float wind_{};
+    int gravity_{};
+    int weapon_set_{};
     std::vector<vehicle_spawn::GarageEntry> garage_;
     ULONGLONG next_garage_load_{};
     int garage_selected_{-1};

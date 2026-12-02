@@ -7,6 +7,7 @@
 #include "trainer_features.hpp"
 #include "player_progress.hpp"
 #include "vehicle_spawn.hpp"
+#include "extra_features.hpp"
 
 #include <Windows.h>
 
@@ -122,6 +123,7 @@ PlayerModifiers g_modifiers;
 
 std::atomic<bool> g_automation[static_cast<std::size_t>(Automation::Count)]{};
 ULONGLONG g_next_automation{};
+bool g_never_wanted_applied{};
 std::mutex g_previous_mutex;
 std::optional<saved_locations::Location> g_previous_position;
 
@@ -490,7 +492,7 @@ void tick_automation() {
     if (g_stopping) return;
     bool any{};
     for (const auto& flag : g_automation) any |= flag.load(std::memory_order_acquire);
-    if (!any) return;
+    if (!any && !g_never_wanted_applied) return;
     const auto now = GetTickCount64();
     if (now < g_next_automation) return;
     g_next_automation = now + 1000;
@@ -503,8 +505,16 @@ void tick_automation() {
         if (maximum > 0 && current > 0 && current < maximum)
             native_invoker::invoke<void>(kSetEntityHealth, ped, maximum, native_invoker::Entity{}, false, std::int32_t{0});
     }
-    if (automation_on(Automation::NeverWanted))
-        native_invoker::invoke<void>(kSetPlayerWantedLevel, ped, std::int32_t{0});
+    if (automation_on(Automation::NeverWanted)) {
+        // CLEAR_PLAYER_WANTED_LEVEL and _SET_DISABLE_PLAYER_WANTED_LEVEL as ViceMenu does; the old call stays as fallback.
+        if (native_invoker::find_handler(0x6D738559B1B46693)) native_invoker::invoke<void>(0x6D738559B1B46693, ped);
+        else native_invoker::invoke<void>(kSetPlayerWantedLevel, ped, std::int32_t{0});
+        if (native_invoker::find_handler(0xC6E004E4798B2EC7)) native_invoker::invoke<void>(0xC6E004E4798B2EC7, ped, true);
+        g_never_wanted_applied = true;
+    } else if (g_never_wanted_applied) {
+        if (native_invoker::find_handler(0xC6E004E4798B2EC7)) native_invoker::invoke<void>(0xC6E004E4798B2EC7, ped, false);
+        g_never_wanted_applied = false;
+    }
     if (automation_on(Automation::AutoRepair) || automation_on(Automation::AutoClean)) {
         const auto vehicle = native_invoker::invoke<native_invoker::Entity>(kGetVehiclePedIsIn, ped, false);
         if (vehicle.IsValid()) {
@@ -572,6 +582,7 @@ void tick() {
     tick_weapon_acquisition();
     tick_loadout();
     tick_automation();
+    if (!g_stopping) extra_features::tick();
     world_features::tick();
     if (g_stopping || (!g_modifiers.depletion && !g_infinite_ammo_enabled.load() &&
         !g_modifiers.original_depletion && !g_modifiers.ammo_applied)) return;
@@ -616,6 +627,7 @@ bool shutdown() {
         g_weapon_acquisition_pending.store(false, std::memory_order_release);
         restore_player_modifiers();
         world_features::set_clock_freeze(false, 0, 0);
+        extra_features::restore();
         world_features::restore_temporary_settings();
         g_cleanup_complete.store(true, std::memory_order_release);
     })) return false;
