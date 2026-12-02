@@ -119,6 +119,11 @@ struct PlayerModifiers {
 
 PlayerModifiers g_modifiers;
 
+std::atomic<bool> g_automation[static_cast<std::size_t>(Automation::Count)]{};
+ULONGLONG g_next_automation{};
+std::mutex g_previous_mutex;
+std::optional<saved_locations::Location> g_previous_position;
+
 struct WeaponAcquisition {
     native_invoker::Ped ped;
     std::uint32_t weapon;
@@ -388,6 +393,48 @@ bool queue_vehicle_action(Text queued_status, std::function<Text(native_invoker:
     });
 }
 
+bool automation_on(Automation feature) noexcept {
+    return g_automation[static_cast<std::size_t>(feature)].load(std::memory_order_acquire);
+}
+
+void tick_automation() {
+    if (g_stopping) return;
+    bool any{};
+    for (const auto& flag : g_automation) any |= flag.load(std::memory_order_acquire);
+    if (!any) return;
+    const auto now = GetTickCount64();
+    if (now < g_next_automation) return;
+    g_next_automation = now + 1000;
+    const auto ped = native_invoker::invoke<native_invoker::Ped>(kGetPlayerPed, std::int32_t{0});
+    if (!ped.IsValid() || !native_invoker::invoke<bool>(kDoesEntityExist, ped)) return;
+    if (automation_on(Automation::AutoHeal)) {
+        const auto maximum = native_invoker::invoke<std::int32_t>(kGetPedMaxHealth, ped);
+        const auto current = native_invoker::invoke<std::int32_t>(kGetEntityHealth, ped);
+        // Skip dead players (health 0) so the game's death flow is never interrupted.
+        if (maximum > 0 && current > 0 && current < maximum)
+            native_invoker::invoke<void>(kSetEntityHealth, ped, maximum, native_invoker::Entity{}, false, std::int32_t{0});
+    }
+    if (automation_on(Automation::NeverWanted))
+        native_invoker::invoke<void>(kSetPlayerWantedLevel, ped, std::int32_t{0});
+    if (automation_on(Automation::AutoRepair) || automation_on(Automation::AutoClean)) {
+        const auto vehicle = native_invoker::invoke<native_invoker::Entity>(kGetVehiclePedIsIn, ped, false);
+        if (vehicle.IsValid()) {
+            if (automation_on(Automation::AutoRepair)) native_invoker::invoke<void>(kSetVehicleFixed, vehicle);
+            if (automation_on(Automation::AutoClean)) native_invoker::invoke<void>(kSetVehicleDirtLevel, vehicle, 0.0f);
+        }
+    }
+}
+
+// Script thread only: records the entity position before a trainer teleport.
+void remember_position(native_invoker::Entity entity) {
+    const auto position = native_invoker::invoke<NativeVector3>(kGetEntityCoords, entity, true);
+    const auto heading = native_invoker::invoke<float>(kGetEntityHeading, entity);
+    if (!std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z) ||
+        !std::isfinite(heading)) return;
+    std::lock_guard lock(g_previous_mutex);
+    g_previous_position = saved_locations::Location{"previous", position.x, position.y, position.z, heading};
+}
+
 } // namespace
 
 bool queue_action(Text queued_status, std::function<Text()> action) {
@@ -434,6 +481,8 @@ void tick() {
     player_progress::tick();
     trainer_features::tick();
     tick_weapon_acquisition();
+    tick_automation();
+    world_features::tick();
     if (g_stopping || (!g_modifiers.depletion && !g_infinite_ammo_enabled.load() &&
         !g_modifiers.original_depletion && !g_modifiers.ammo_applied)) return;
     const auto ped = native_invoker::invoke<native_invoker::Ped>(kGetPlayerPed, std::int32_t{0});
@@ -474,6 +523,7 @@ bool shutdown() {
         g_weapon_acquisition.reset();
         g_weapon_acquisition_pending.store(false, std::memory_order_release);
         restore_player_modifiers();
+        world_features::set_clock_freeze(false, 0, 0);
         world_features::restore_temporary_settings();
         g_cleanup_complete.store(true, std::memory_order_release);
     })) return false;
@@ -543,6 +593,7 @@ bool teleport_to_location(saved_locations::Location location) {
             !std::isfinite(location.heading)) return Text::ActionFailed;
         const auto vehicle = native_invoker::invoke<native_invoker::Entity>(kGetVehiclePedIsIn, ped, false);
         const auto entity = vehicle.IsValid() ? vehicle : ped;
+        remember_position(entity);
         return trainer_features::begin_teleport(ped, entity,
             {location.x, location.y, location.z}, location.heading, false);
     });
@@ -880,6 +931,7 @@ bool teleport_to_waypoint() {
             (waypoint.x == 0 && waypoint.y == 0)) return Text::WaypointInvalid;
         const auto vehicle = native_invoker::invoke<native_invoker::Entity>(kGetVehiclePedIsIn, ped, false);
         const auto entity = vehicle.IsValid() ? vehicle : ped;
+        remember_position(entity);
         return trainer_features::begin_teleport(ped, entity, {waypoint.x, waypoint.y, waypoint.z},
             native_invoker::invoke<float>(kGetEntityHeading, entity), true);
     });
@@ -936,6 +988,70 @@ i18n::Text status() noexcept {
 void report_status(Text value) {
     g_status.store(value, std::memory_order_release);
     gta6master_log::write(i18n::utf8(i18n::Language::English, value));
+}
+
+} // namespace game_features
+
+namespace game_features {
+
+bool automation_available(Automation feature) noexcept {
+    switch (feature) {
+    case Automation::AutoHeal:
+        return handlers_available({kGetPlayerPed, kDoesEntityExist, kGetEntityHealth, kGetPedMaxHealth, kSetEntityHealth});
+    case Automation::AutoRepair:
+        return handlers_available({kGetPlayerPed, kDoesEntityExist, kGetVehiclePedIsIn, kSetVehicleFixed});
+    case Automation::NeverWanted:
+        return handlers_available({kGetPlayerPed, kDoesEntityExist, kSetPlayerWantedLevel});
+    case Automation::AutoClean:
+        return handlers_available({kGetPlayerPed, kDoesEntityExist, kGetVehiclePedIsIn, kSetVehicleDirtLevel});
+    default:
+        return false;
+    }
+}
+
+bool automation_enabled(Automation feature) noexcept {
+    return feature < Automation::Count && automation_on(feature);
+}
+
+void set_automation(Automation feature, bool enabled) noexcept {
+    if (feature >= Automation::Count) return;
+    g_automation[static_cast<std::size_t>(feature)].store(enabled, std::memory_order_release);
+    gta6master_log::write(std::string("Automation ") + std::to_string(static_cast<int>(feature)) +
+        (enabled ? " enabled." : " disabled."));
+}
+
+bool teleport_forward(float distance) {
+    if (!location_controls_available() || !std::isfinite(distance)) return false;
+    distance = (std::clamp)(distance, 1.0f, 500.0f);
+    return queue_player_action("Teleport forward", Text::ActionQueued, [distance](auto ped) {
+        const auto vehicle = native_invoker::invoke<native_invoker::Entity>(kGetVehiclePedIsIn, ped, false);
+        const auto entity = vehicle.IsValid() ? vehicle : ped;
+        const auto position = native_invoker::invoke<NativeVector3>(kGetEntityCoords, entity, true);
+        const auto heading = native_invoker::invoke<float>(kGetEntityHeading, entity);
+        if (!std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z) ||
+            !std::isfinite(heading)) return Text::ActionFailed;
+        remember_position(entity);
+        // RAGE heading: 0 faces +Y, increasing counter-clockwise.
+        const float radians = heading * 3.14159265f / 180.0f;
+        const trainer_features::Vector3 target{position.x - std::sin(radians) * distance,
+            position.y + std::cos(radians) * distance, position.z + 0.5f};
+        return trainer_features::begin_teleport(ped, entity, target, heading, false);
+    });
+}
+
+bool previous_position_available() noexcept {
+    std::lock_guard lock(g_previous_mutex);
+    return g_previous_position.has_value() && location_controls_available();
+}
+
+bool teleport_to_previous_position() {
+    std::optional<saved_locations::Location> previous;
+    {
+        std::lock_guard lock(g_previous_mutex);
+        previous = g_previous_position;
+    }
+    if (!previous) return false;
+    return teleport_to_location(*previous);
 }
 
 } // namespace game_features

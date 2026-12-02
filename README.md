@@ -33,6 +33,19 @@ The translation catalog stores both languages for each built-in string. Keep for
 
 ## Features
 
+### Menu redesign (2026-12)
+
+- New layout: sidebar navigation, header with runtime indicator, grouped cards, switch-style toggles, health/stamina meters, footer status bar and fading notifications. Window enlarged to 900×640 (DPI-scaled).
+- **Dashboard** page with vitals, a quick-action grid and the most-used toggles.
+- **Settings** page: five accent themes, 80–140 % interface scale, notifications on/off. Settings (theme, last page, scale, hotkeys, teleport distance) persist in `%LOCALAPPDATA%\gta6master\menu.ini`.
+- **Automation** page: auto-heal, never wanted, auto-repair and keep-clean for the current vehicle, and freeze clock. They run on the game script thread about once per second and keep working while the menu is hidden. They reuse Natives already used by the existing buttons.
+- **Hotkeys** (game focused, can be disabled): F5 restore health, F6 repair vehicle, F7 waypoint teleport, F8 clear wanted, F9 teleport forward, F10 return to previous position.
+- **Teleport forward** (1–200 m along the current heading) and **Return to previous position** (the position before the last trainer teleport) on Map and Dashboard.
+- Vehicle spawner uses a searchable list (double-click to spawn); cash has $100k/$1M/$10M presets; Logs has a filter and highlights failures.
+
+These additions compile but have not yet been verified in-game.
+
+
 User feedback (2026-11-30): health and vehicle spawning work, and the user reports no issues with the current features. References below to pending in-game verification describe the earlier static-analysis stage. No additional tests were run.
 
 - **Session** displays the game process ID and log file path.

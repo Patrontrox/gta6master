@@ -60,4 +60,15 @@ bool teleport_to_waypoint();
 bool set_cash(std::int64_t amount);
 [[nodiscard]] i18n::Text status() noexcept;
 
+// Automation runs on the game script thread from tick() and survives a hidden menu.
+enum class Automation { AutoHeal, AutoRepair, NeverWanted, AutoClean, Count };
+[[nodiscard]] bool automation_available(Automation feature) noexcept;
+[[nodiscard]] bool automation_enabled(Automation feature) noexcept;
+void set_automation(Automation feature, bool enabled) noexcept;
+
+// Relative teleport and a one-step return to the position before the last trainer teleport.
+bool teleport_forward(float distance);
+[[nodiscard]] bool previous_position_available() noexcept;
+bool teleport_to_previous_position();
+
 } // namespace game_features
