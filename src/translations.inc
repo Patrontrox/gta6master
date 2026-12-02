@@ -4,6 +4,7 @@ MESSAGE(LanguageMenu, "&Language", "语言(&L)", "&Idioma")
 MESSAGE(FollowSystem, "System default", "跟随系统", "Predeterminado del sistema")
 MESSAGE(English, "English", "English", "English")
 MESSAGE(SimplifiedChinese, "简体中文", "简体中文", "简体中文")
+MESSAGE(Spanish, "Español", "西班牙语", "Español")
 MESSAGE(LanguageSaveFailed, "Could not save the language preference.", "无法保存语言设置。", "No se ha podido guardar el idioma.")
 
 MESSAGE(TargetProcess, "Process", "进程", "Proceso")
