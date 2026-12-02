@@ -2,7 +2,7 @@ name: Windows build
 
 on:
   push:
-    branches: [main]
+    branches: [main, preview3-contribution]
   pull_request:
     branches: [main]
   workflow_dispatch:
