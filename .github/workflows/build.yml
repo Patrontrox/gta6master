@@ -1,4 +1,5 @@
 name: Windows build
+# Windows x64 package workflow.
 
 on:
   push:
