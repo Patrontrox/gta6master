@@ -1,4 +1,5 @@
 name: Windows build
+# Builds the contribution branch for downloadable preview artifacts.
 
 on:
   push:
