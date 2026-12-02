@@ -1,4 +1,8 @@
 #include "trainer_features.hpp"
+#include <vector>
+#include <cstdio>
+#include <fstream>
+#include <filesystem>
 
 #include "game_features.hpp"
 #include "logger.hpp"
@@ -304,6 +308,73 @@ void noclip_tick(Entity entity) {
     invoke<void>(move, entity, position, invoke<float>(heading_get, entity), false, 0, 0.0f);
 }
 } // namespace
+
+namespace {
+void hex_dump(std::ofstream& out, const char* label, std::uintptr_t address, std::size_t size) {
+    out << label << " @0x" << std::hex << address << std::dec << " (" << size << " bytes)\n";
+    std::vector<std::uint8_t> bytes(size);
+    if (!address || process_memory::read(address, {reinterpret_cast<char*>(bytes.data()), bytes.size()})) {
+        out << "  <unreadable>\n";
+        return;
+    }
+    char line[160];
+    for (std::size_t row = 0; row < size; row += 16) {
+        int n = std::snprintf(line, sizeof(line), "  +%04zX ", row);
+        for (std::size_t i = row; i < row + 16 && i < size; ++i)
+            n += std::snprintf(line + n, sizeof(line) - n, "%02X ", bytes[i]);
+        out << line << '\n';
+    }
+}
+} // namespace
+
+bool dump_vehicle_parts(Entity vehicle, const std::filesystem::path& path) noexcept {
+    std::error_code error;
+    std::filesystem::create_directories(path.parent_path(), error);
+    std::ofstream out(path, std::ios::trunc);
+    if (!out) return false;
+    const auto base = game_image_base();
+    out << "gta6master vehicle parts dump (Scarlett 1.0.2.1)\n";
+    if (vehicle.IsValid()) {
+        out << "vehicle GUID low=0x" << std::hex << vehicle.Low << " high=0x" << vehicle.High << std::dec << '\n';
+        for (const auto category : {nitro_category, 0x8C570222u}) {
+            std::uint32_t part{};
+            const bool ok = vehicle_part(vehicle, category, part);
+            out << "category 0x" << std::hex << category << " -> part 0x" << part << std::dec << (ok ? "" : " (unreadable)") << '\n';
+        }
+        // Fitted-part component (getter 0x04E681D0): count at +0x304, array at +0x308.
+        const auto comp = component(vehicle, 0x04E681D0);
+        hex_dump(out, "parts component +0x000", comp, 0x80);
+        hex_dump(out, "parts component +0x2C0", comp ? comp + 0x2C0 : 0, 0x80);
+        std::uint32_t count{};
+        std::uintptr_t array{};
+        if (comp && read(comp + 0x304, count) && read(comp + 0x308, array)) {
+            out << "fitted count=" << count << '\n';
+            hex_dump(out, "fitted array", array, std::min<std::size_t>(std::max<std::uint32_t>(count, 1) * 0x40, 0x1000));
+        }
+    } else {
+        out << "no current vehicle\n";
+    }
+    // Part catalogue globals from analysis/ps5-feature-port.md.
+    for (const auto rva : {0x0AB83EB8u, 0x0AB83EC0u}) {
+        std::uintptr_t catalog{};
+        char label[64];
+        std::snprintf(label, sizeof(label), "catalog [0x%08X] header", rva);
+        if (!read(base + rva, catalog)) { out << label << " <unreadable pointer>\n"; continue; }
+        hex_dump(out, label, catalog, 0x40);
+        std::uint32_t entries{};
+        std::uintptr_t offsets{};
+        if (!read(catalog + 0x14, entries) || !read(catalog + 0x18, offsets)) continue;
+        out << "catalog entries=" << entries << '\n';
+        const auto limit = std::min<std::uint32_t>(entries, 96);
+        for (std::uint32_t i = 0; i < limit; ++i) {
+            std::uint32_t offset{};
+            if (!read(offsets + i * 4ull, offset)) break;
+            std::snprintf(label, sizeof(label), "entry %u (offset 0x%X)", i, offset);
+            hex_dump(out, label, catalog + offset, 0x40);
+        }
+    }
+    return static_cast<bool>(out);
+}
 
 bool read_vehicle_part(Entity vehicle, std::uint32_t category, std::uint32_t& part) noexcept {
     part = 0;

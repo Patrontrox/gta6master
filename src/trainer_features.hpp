@@ -3,6 +3,7 @@
 #include "i18n.hpp"
 #include "native_invoker.hpp"
 #include <cstdint>
+#include <filesystem>
 
 namespace trainer_features {
 
@@ -28,6 +29,8 @@ i18n::Text begin_teleport(native_invoker::Ped ped, native_invoker::Entity entity
 bool cancel_teleport();
 // Script thread only. Reads the part fitted to a vehicle part category via the
 // engine accessor also used by the nitro feature. Returns false if unreadable.
+// Script thread only. Writes raw part data of the vehicle and the part catalogue for analysis.
+bool dump_vehicle_parts(native_invoker::Entity vehicle, const std::filesystem::path& path) noexcept;
 bool read_vehicle_part(native_invoker::Entity vehicle, std::uint32_t category, std::uint32_t& part) noexcept;
 
 } // namespace trainer_features

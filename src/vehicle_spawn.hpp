@@ -43,6 +43,9 @@ std::vector<GarageEntry> garage_entries();
 bool garage_save_current(std::string name);
 bool garage_remove(std::size_t index);
 bool garage_deliver(std::size_t index, float distance);
+
+// Writes %LOCALAPPDATA%\\gta6master\\parts-dump.txt with raw part data for analysis.
+bool dump_parts();
 bool cancel();
 void tick(); // Script thread only.
 void shutdown(); // Script thread only; submitted requests remain owned by the game.

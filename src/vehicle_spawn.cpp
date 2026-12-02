@@ -602,6 +602,16 @@ bool garage_deliver(std::size_t index, float distance) {
     });
 }
 
+bool dump_parts() {
+    if (!ready()) return false;
+    return game_features::queue_action(Text::ActionQueued, [] {
+        const auto ped = invoke<Ped>(get_player, 0);
+        const auto vehicle = ped.IsValid() ? invoke<Entity>(current_vehicle, ped, false) : Entity{};
+        const auto path = garage_path().parent_path() / L"parts-dump.txt";
+        return trainer_features::dump_vehicle_parts(vehicle, path) ? Text::PartsDumpSaved : Text::PartsDumpFailed;
+    });
+}
+
 void shutdown() {
     tracker_job.reset();
     tracker_job_active.store(false);

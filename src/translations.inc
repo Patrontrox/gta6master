@@ -378,3 +378,9 @@ MESSAGE(GarageRemoved, "Vehicle removed from your garage.", "已从车库移除�
 MESSAGE(GarageFileFailed, "The garage file could not be written.", "无法写入车库文件。", "No se ha podido escribir el archivo del garaje.")
 MESSAGE(GarageDelivered, "Your vehicle was brought in front of you.", "你的载具已送到面前。", "Tu vehículo está delante de ti.")
 MESSAGE(GarageAlreadyInside, "You are already in this vehicle.", "你已在此载具中。", "Ya estás en este vehículo.")
+
+// Vehicle parts research.
+MESSAGE(PartsDump, "Extract part data (diagnostics)###parts_dump", "导出部件数据（诊断）###parts_dump", "Extraer datos de piezas (diagnóstico)###parts_dump")
+MESSAGE(PartsDumpHelp, "Sit in a fully tuned vehicle and press it: the fitted parts and the game's part catalogue are written to parts-dump.txt (read-only) to build the tuning menu.", "坐进已完全改装的载具后点击：已装部件和游戏部件目录将以只读方式写入 parts-dump.txt，用于开发改装菜单。", "Súbete a un vehículo tuneado al máximo y púlsalo: las piezas instaladas y el catálogo de piezas del juego se guardan (solo lectura) en parts-dump.txt para construir el menú de tuneo.")
+MESSAGE(PartsDumpSaved, "Part data saved to %LOCALAPPDATA%\\gta6master\\parts-dump.txt.", "部件数据已保存到 %LOCALAPPDATA%\\gta6master\\parts-dump.txt。", "Datos guardados en %LOCALAPPDATA%\\gta6master\\parts-dump.txt.")
+MESSAGE(PartsDumpFailed, "Part data could not be written.", "无法写入部件数据。", "No se han podido guardar los datos de piezas.")

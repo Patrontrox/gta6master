@@ -976,6 +976,11 @@ private:
             player_toggle(trainer_features::Toggle::VehicleInvincible, Text::VehicleInvincibility);
             player_toggle(trainer_features::Toggle::Nitro, Text::Nitro);
             hint(text(Text::NitroHelp));
+            ImGui::Spacing();
+            ImGui::BeginDisabled(!native_invoker::ready());
+            if (ImGui::Button(text(Text::PartsDump))) vehicle_spawn::dump_parts();
+            ImGui::EndDisabled();
+            hint(text(Text::PartsDumpHelp));
         }
         end_card();
     }
