@@ -240,7 +240,10 @@ void finish_loadout(Text status) {
 // Makes the weapon current so RefillAmmoInCurrentPedWeapon fills it.
 void equip_weapon(const Loadout& loadout, std::uint32_t weapon) {
     if (native_invoker::find_handler(kSetCurrentPedWeapon))
-        native_invoker::invoke<void>(kSetCurrentPedWeapon, loadout.ped, weapon, true);
+        // Signature from the VicHook NativeDB for this build: (ped, weapon, bool, int, bool, bool, int).
+        // Passing all seven cells avoids the handler reading stale argument slots.
+        native_invoker::invoke<void>(kSetCurrentPedWeapon, loadout.ped, weapon, true, std::int32_t{0}, false, false,
+            std::int32_t{0});
 }
 
 void tick_loadout() {
