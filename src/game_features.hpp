@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <optional>
 #include <functional>
+#include <vector>
 
 namespace game_features {
 
@@ -45,6 +46,20 @@ bool refill_current_weapon();
 [[nodiscard]] bool weapon_acquisition_available() noexcept;
 [[nodiscard]] bool weapon_acquisition_pending() noexcept;
 bool acquire_weapon(std::uint32_t weapon);
+
+// "Give all weapons": requests every valid weapon one at a time, waits for each to reach the
+// inventory, then equips it and refills its ammo so the weapon wheel holds a full loadout.
+struct LoadoutProgress {
+    std::size_t processed{};
+    std::size_t total{};
+    std::size_t granted{};
+    std::size_t skipped{};
+};
+[[nodiscard]] bool give_all_weapons_available() noexcept;
+[[nodiscard]] bool give_all_weapons_busy() noexcept;
+[[nodiscard]] LoadoutProgress give_all_weapons_progress() noexcept;
+bool give_all_weapons(std::vector<std::uint32_t> weapons);
+bool cancel_give_all_weapons();
 [[nodiscard]] bool invincibility_available() noexcept;
 [[nodiscard]] bool invincibility_enabled() noexcept;
 bool toggle_invincibility();
@@ -59,5 +74,16 @@ bool teleport_to_waypoint();
 [[nodiscard]] bool cash_available() noexcept;
 bool set_cash(std::int64_t amount);
 [[nodiscard]] i18n::Text status() noexcept;
+
+// Automation runs on the game script thread from tick() and survives a hidden menu.
+enum class Automation { AutoHeal, AutoRepair, NeverWanted, AutoClean, Count };
+[[nodiscard]] bool automation_available(Automation feature) noexcept;
+[[nodiscard]] bool automation_enabled(Automation feature) noexcept;
+void set_automation(Automation feature, bool enabled) noexcept;
+
+// Relative teleport and a one-step return to the position before the last trainer teleport.
+bool teleport_forward(float distance);
+[[nodiscard]] bool previous_position_available() noexcept;
+bool teleport_to_previous_position();
 
 } // namespace game_features

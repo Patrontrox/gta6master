@@ -12,8 +12,10 @@
 #include <d3d11.h>
 #include <wrl/client.h>
 #include <algorithm>
+#include <cfloat>
 #include <cstdio>
 #include <cmath>
+#include <cstring>
 #include <string>
 #include <vector>
 #include <thread>
@@ -105,7 +107,7 @@ LRESULT CALLBACK menu_proc(HWND window, UINT message, WPARAM wparam, LPARAM lpar
             static_cast<short>(HIWORD(lparam)),
         };
         if (!ScreenToClient(window, &point)) return hit;
-        const int drag_height = MulDiv(48, static_cast<int>(GetDpiForWindow(window)),
+        const int drag_height = MulDiv(44, static_cast<int>(GetDpiForWindow(window)),
             USER_DEFAULT_SCREEN_DPI);
         if (point.y >= 0 && point.y < drag_height) return HTCAPTION;
         return hit;
@@ -145,8 +147,8 @@ public:
 
         dpi_scale_ = static_cast<float>(GetDpiForWindow(game)) / USER_DEFAULT_SCREEN_DPI;
         if (dpi_scale_ <= 0) dpi_scale_ = 1.0f;
-        width_ = static_cast<int>(620 * dpi_scale_);
-        height_ = static_cast<int>(520 * dpi_scale_);
+        width_ = static_cast<int>(900 * dpi_scale_);
+        height_ = static_cast<int>(640 * dpi_scale_);
         window_ = CreateWindowExW(WS_EX_TOOLWINDOW, gta6master_window_class,
             i18n::wide(language_, Text::AppTitle),
             WS_POPUP, 0, 0, width_, height_, game, nullptr, instance_, nullptr);
@@ -202,15 +204,26 @@ public:
         auto& style = ImGui::GetStyle();
         style.FontScaleDpi = dpi_scale_;
         style.FontSizeBase = 16.0f;
-        style.WindowPadding = ImVec2(22, 18);
-        style.ItemSpacing = ImVec2(10, 12);
-        style.FramePadding = ImVec2(9, 6);
-        style.FrameRounding = 4;
+        style.WindowPadding = ImVec2(20, 16);
+        style.ItemSpacing = ImVec2(10, 10);
+        style.ItemInnerSpacing = ImVec2(8, 6);
+        style.FramePadding = ImVec2(10, 7);
+        style.FrameRounding = 7;
+        style.GrabRounding = 7;
+        style.GrabMinSize = 12;
+        style.PopupRounding = 8;
+        style.ChildRounding = 10;
+        style.TabRounding = 7;
+        style.ScrollbarRounding = 8;
+        style.ScrollbarSize = 10;
         style.WindowRounding = 0;
         style.WindowBorderSize = 0;
-        style.Colors[ImGuiCol_WindowBg] = ImVec4(0.071f, 0.078f, 0.094f, 1.0f);
-        style.Colors[ImGuiCol_Header] = ImVec4(0.25f, 0.21f, 0.33f, 1.0f);
-        style.Colors[ImGuiCol_HeaderHovered] = ImVec4(0.34f, 0.26f, 0.46f, 1.0f);
+        style.ChildBorderSize = 1;
+        style.FrameBorderSize = 0;
+        style.SeparatorTextBorderSize = 1;
+        style.DisabledAlpha = 0.40f;
+        load_settings();
+        apply_theme();
         style.ScaleAllSizes(dpi_scale_);
         win32_ready_ = ImGui_ImplWin32_Init(window_);
         dx11_ready_ = win32_ready_ && ImGui_ImplDX11_Init(device_.Get(), device_context_.Get());
@@ -476,295 +489,639 @@ private:
         ImGui::EndDisabled();
     }
 
-    HRESULT draw() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
-        ImGui_ImplDX11_NewFrame();
-        ImGui_ImplWin32_NewFrame();
-        ImGui::NewFrame();
-        ImGui::SetNextWindowPos(ImVec2(0, 0));
-        ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);
-        constexpr auto flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
-            ImGuiWindowFlags_NoSavedSettings;
-        ImGui::Begin("gta6master", nullptr, flags);
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.88f, 0.78f, 1.0f, 1.0f));
-        ImGui::TextUnformatted(text(Text::AppTitle));
+    // ---- Visual helpers --------------------------------------------------------------------
+
+    static ImVec4 accent_color(int theme) {
+        static constexpr ImVec4 accents[]{
+            {0.62f, 0.47f, 1.00f, 1.0f}, {0.20f, 0.78f, 0.95f, 1.0f}, {0.24f, 0.85f, 0.55f, 1.0f},
+            {1.00f, 0.71f, 0.25f, 1.0f}, {1.00f, 0.40f, 0.55f, 1.0f},
+        };
+        return accents[std::clamp(theme, 0, static_cast<int>(std::size(accents)) - 1)];
+    }
+
+    static ImVec4 mix(ImVec4 a, ImVec4 b, float t) {
+        return ImVec4(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t, a.w + (b.w - a.w) * t);
+    }
+
+    void apply_theme() {
+        auto& style = ImGui::GetStyle();
+        auto* colors = style.Colors;
+        const ImVec4 accent = accent_color(theme_);
+        const ImVec4 base(0.055f, 0.062f, 0.082f, 1.0f);
+        const ImVec4 panel(0.082f, 0.092f, 0.120f, 1.0f);
+        const ImVec4 frame(0.115f, 0.128f, 0.165f, 1.0f);
+        colors[ImGuiCol_Text] = ImVec4(0.92f, 0.93f, 0.96f, 1.0f);
+        colors[ImGuiCol_TextDisabled] = ImVec4(0.52f, 0.55f, 0.62f, 1.0f);
+        colors[ImGuiCol_WindowBg] = base;
+        colors[ImGuiCol_ChildBg] = ImVec4(0, 0, 0, 0);
+        colors[ImGuiCol_PopupBg] = ImVec4(0.09f, 0.10f, 0.13f, 0.98f);
+        colors[ImGuiCol_Border] = ImVec4(1, 1, 1, 0.07f);
+        colors[ImGuiCol_FrameBg] = frame;
+        colors[ImGuiCol_FrameBgHovered] = mix(frame, accent, 0.18f);
+        colors[ImGuiCol_FrameBgActive] = mix(frame, accent, 0.30f);
+        colors[ImGuiCol_Button] = mix(frame, accent, 0.10f);
+        colors[ImGuiCol_ButtonHovered] = mix(frame, accent, 0.45f);
+        colors[ImGuiCol_ButtonActive] = accent;
+        colors[ImGuiCol_Header] = mix(panel, accent, 0.28f);
+        colors[ImGuiCol_HeaderHovered] = mix(panel, accent, 0.40f);
+        colors[ImGuiCol_HeaderActive] = mix(panel, accent, 0.55f);
+        colors[ImGuiCol_CheckMark] = accent;
+        colors[ImGuiCol_SliderGrab] = accent;
+        colors[ImGuiCol_SliderGrabActive] = mix(accent, ImVec4(1, 1, 1, 1), 0.25f);
+        colors[ImGuiCol_Separator] = ImVec4(1, 1, 1, 0.08f);
+        colors[ImGuiCol_SeparatorHovered] = accent;
+        colors[ImGuiCol_SeparatorActive] = accent;
+        colors[ImGuiCol_Tab] = panel;
+        colors[ImGuiCol_TabHovered] = mix(panel, accent, 0.45f);
+        colors[ImGuiCol_TabSelected] = mix(panel, accent, 0.32f);
+        colors[ImGuiCol_TabSelectedOverline] = accent;
+        colors[ImGuiCol_PlotHistogram] = accent;
+        colors[ImGuiCol_ScrollbarBg] = ImVec4(0, 0, 0, 0);
+        colors[ImGuiCol_ScrollbarGrab] = ImVec4(1, 1, 1, 0.10f);
+        colors[ImGuiCol_ScrollbarGrabHovered] = ImVec4(1, 1, 1, 0.18f);
+        colors[ImGuiCol_ScrollbarGrabActive] = accent;
+        colors[ImGuiCol_NavCursor] = accent;
+        colors[ImGuiCol_TextSelectedBg] = ImVec4(accent.x, accent.y, accent.z, 0.35f);
+    }
+
+    static const char* visible_end(const char* label) {
+        const char* id = std::strstr(label, "##");
+        return id ? id : label + std::strlen(label);
+    }
+
+    std::string plain(Text key) const {
+        const char* label = text(key);
+        return std::string(label, visible_end(label));
+    }
+
+    void hint(const char* value) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::TextWrapped("%s", value);
         ImGui::PopStyleColor();
-        ImGui::SameLine();
-        ImGui::TextDisabled("  Insert / Esc");
-        ImGui::Separator();
-        if (ImGui::BeginTabBar("Sections")) {
-            if (ImGui::BeginTabItem(text(Text::PlayerTab))) {
-                ImGui::Spacing();
-                const auto now = GetTickCount64();
-                if (now >= next_health_refresh_) {
-                    game_features::refresh_player_health();
-                    next_health_refresh_ = now + 500;
-                }
-                if (const auto health = game_features::player_health()) {
-                    ImGui::Text(text(Text::PlayerHealth), health->current, health->maximum);
-                    if (health->stamina && health->maximum_stamina) {
-                        ImGui::Text(text(Text::PlayerStamina), *health->stamina, *health->maximum_stamina);
-                    }
-                }
-                ImGui::BeginDisabled(!game_features::health_available());
-                if (ImGui::Button(text(Text::RestoreHealth))) game_features::restore_health();
-                ImGui::EndDisabled();
-                ImGui::BeginDisabled(!trainer_features::armour_available());
-                if (ImGui::Button(text(Text::RefillArmour))) trainer_features::refill_armour();
-                ImGui::EndDisabled();
-                for (const auto feature : {trainer_features::Toggle::NoRagdoll, trainer_features::Toggle::Invisible,
-                        trainer_features::Toggle::LongBreath, trainer_features::Toggle::Noclip}) {
-                    const auto label = feature == trainer_features::Toggle::NoRagdoll ? Text::NoRagdoll :
-                        feature == trainer_features::Toggle::Invisible ? Text::Invisible :
-                        feature == trainer_features::Toggle::LongBreath ? Text::LongBreath : Text::Noclip;
-                    bool enabled = trainer_features::enabled(feature);
-                    ImGui::BeginDisabled(!trainer_features::available(feature));
-                    if (ImGui::Checkbox(text(label), &enabled)) trainer_features::set_enabled(feature, enabled);
-                    ImGui::EndDisabled();
-                }
-                if (trainer_features::enabled(trainer_features::Toggle::Noclip)) {
-                    if (ImGui::SliderFloat(text(Text::NoclipSpeed), &noclip_speed_, 1.0f, 100.0f, "%.1f"))
-                        trainer_features::set_noclip_speed(noclip_speed_);
-                    ImGui::TextWrapped("%s", text(Text::NoclipHelp));
-                }
-                const bool invincible = game_features::invincibility_enabled();
-                ImGui::TextUnformatted(text(Text::Invincibility));
+    }
+
+    // iOS-style switch. Returns true when the value changed.
+    bool toggle(const char* label, bool* value) {
+        ImGui::PushID(label);
+        const float height = ImGui::GetFrameHeight() * 0.82f;
+        const float width = height * 1.85f;
+        const ImVec2 position = ImGui::GetCursorScreenPos();
+        bool changed = false;
+        if (ImGui::InvisibleButton("##switch", ImVec2(width, height))) {
+            *value = !*value;
+            changed = true;
+        }
+        const bool hovered = ImGui::IsItemHovered();
+        auto* draw = ImGui::GetWindowDrawList();
+        const ImVec4 accent = accent_color(theme_);
+        ImVec4 track = *value ? accent : ImVec4(0.22f, 0.24f, 0.30f, 1.0f);
+        if (hovered) track = mix(track, ImVec4(1, 1, 1, 1), 0.10f);
+        draw->AddRectFilled(position, ImVec2(position.x + width, position.y + height),
+            ImGui::GetColorU32(track), height * 0.5f);
+        const float radius = height * 0.5f - 2.5f;
+        const float knob_x = *value ? position.x + width - radius - 2.5f : position.x + radius + 2.5f;
+        draw->AddCircleFilled(ImVec2(knob_x, position.y + height * 0.5f), radius,
+            ImGui::GetColorU32(ImVec4(1, 1, 1, 1)));
+        ImGui::SameLine(0, ImGui::GetStyle().ItemInnerSpacing.x * 1.5f);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(label, visible_end(label));
+        if (ImGui::IsItemClicked()) {
+            *value = !*value;
+            changed = true;
+        }
+        ImGui::PopID();
+        return changed;
+    }
+
+    bool begin_card(const char* title) {
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.082f, 0.092f, 0.120f, 1.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 10.0f * dpi_scale_);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16 * dpi_scale_, 14 * dpi_scale_));
+        const bool open = ImGui::BeginChild(title, ImVec2(0, 0),
+            ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_Borders);
+        ImGui::PushStyleColor(ImGuiCol_Text, accent_color(theme_));
+        ImGui::TextUnformatted(title, visible_end(title));
+        ImGui::PopStyleColor();
+        ImGui::Spacing();
+        return open;
+    }
+
+    void end_card() {
+        ImGui::EndChild();
+        ImGui::PopStyleVar(2);
+        ImGui::PopStyleColor();
+        ImGui::Spacing();
+    }
+
+    // Button that fills a fraction of the content width; used for action grids.
+    bool grid_button(const char* label, int columns, int index, bool enabled = true) {
+        if (index % columns == 0) {
+            const float spacing = ImGui::GetStyle().ItemSpacing.x;
+            grid_width_ = (ImGui::GetContentRegionAvail().x - spacing * (columns - 1)) / columns;
+        } else {
+            ImGui::SameLine();
+        }
+        ImGui::BeginDisabled(!enabled);
+        const bool clicked = ImGui::Button(label, ImVec2(grid_width_, 38 * dpi_scale_));
+        ImGui::EndDisabled();
+        return clicked;
+    }
+
+    void meter(const char* label, float current, float maximum, ImVec4 color) {
+        const float fraction = maximum > 0 ? std::clamp(current / maximum, 0.0f, 1.0f) : 0.0f;
+        ImGui::Text("%s", label);
+        ImGui::SameLine(ImGui::GetContentRegionAvail().x * 0.5f);
+        ImGui::TextDisabled("%.0f / %.0f", current, maximum);
+        ImGui::PushStyleColor(ImGuiCol_PlotHistogram, color);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f * dpi_scale_);
+        ImGui::ProgressBar(fraction, ImVec2(-1, 8 * dpi_scale_), "");
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor();
+    }
+
+    void player_toggle(trainer_features::Toggle feature, Text label) {
+        bool value = trainer_features::enabled(feature);
+        ImGui::BeginDisabled(!trainer_features::available(feature));
+        if (toggle(text(label), &value)) trainer_features::set_enabled(feature, value);
+        ImGui::EndDisabled();
+    }
+
+    void automation_toggle(game_features::Automation feature, Text label) {
+        bool value = game_features::automation_enabled(feature);
+        ImGui::BeginDisabled(!game_features::automation_available(feature));
+        if (toggle(text(label), &value)) {
+            game_features::set_automation(feature, value);
+            save_settings();
+        }
+        ImGui::EndDisabled();
+    }
+
+    const char* text(Text key) const { return i18n::utf8(language_, key); }
+
+    // ---- Settings ----------------------------------------------------------------------------
+
+    static std::wstring settings_path() {
+        wchar_t directory[MAX_PATH]{};
+        const auto length = GetEnvironmentVariableW(L"LOCALAPPDATA", directory, MAX_PATH);
+        if (!length || length >= MAX_PATH) return {};
+        return std::wstring(directory) + L"\\gta6master\\menu.ini";
+    }
+
+    void load_settings() {
+        const auto path = settings_path();
+        if (path.empty()) return;
+        theme_ = static_cast<int>(GetPrivateProfileIntW(L"menu", L"theme", 0, path.c_str()));
+        page_ = static_cast<int>(GetPrivateProfileIntW(L"menu", L"page", 0, path.c_str()));
+        notifications_ = GetPrivateProfileIntW(L"menu", L"notifications", 1, path.c_str()) != 0;
+        ui_scale_ = static_cast<float>(GetPrivateProfileIntW(L"menu", L"scale", 100, path.c_str())) / 100.0f;
+        tp_forward_distance_ = static_cast<float>(GetPrivateProfileIntW(L"menu", L"tp_forward", 10, path.c_str()));
+        theme_ = std::clamp(theme_, 0, 4);
+        page_ = std::clamp(page_, 0, static_cast<int>(Page::Count) - 1);
+        ui_scale_ = std::clamp(ui_scale_, 0.8f, 1.4f);
+        tp_forward_distance_ = std::clamp(tp_forward_distance_, 1.0f, 500.0f);
+    }
+
+    void save_settings() const {
+        const auto path = settings_path();
+        if (path.empty()) return;
+        CreateDirectoryW(path.substr(0, path.find_last_of(L'\\')).c_str(), nullptr);
+        const auto write = [&](const wchar_t* key, int value) {
+            WritePrivateProfileStringW(L"menu", key, std::to_wstring(value).c_str(), path.c_str());
+        };
+        write(L"theme", theme_);
+        write(L"page", page_);
+        write(L"notifications", notifications_ ? 1 : 0);
+        write(L"scale", static_cast<int>(ui_scale_ * 100.0f + 0.5f));
+        write(L"tp_forward", static_cast<int>(tp_forward_distance_));
+    }
+
+    // ---- Pages -------------------------------------------------------------------------------
+
+    enum class Page { Dashboard, Player, Attributes, Vehicle, Weapons, Map, World, Automation, Scripts, Logs, Settings, Count };
+
+    Text page_title(Page page) const {
+        switch (page) {
+        case Page::Dashboard: return Text::DashboardPage;
+        case Page::Player: return Text::PlayerTab;
+        case Page::Attributes: return Text::AttributesTab;
+        case Page::Vehicle: return Text::VehicleTab;
+        case Page::Weapons: return Text::WeaponsTab;
+        case Page::Map: return Text::MapTab;
+        case Page::World: return Text::WorldTab;
+        case Page::Automation: return Text::AutomationPage;
+        case Page::Scripts: return Text::ScriptsTab;
+        case Page::Logs: return Text::LogsTab;
+        default: return Text::SettingsPage;
+        }
+    }
+
+    void refresh_health() {
+        const auto now = GetTickCount64();
+        if (now >= next_health_refresh_) {
+            game_features::refresh_player_health();
+            next_health_refresh_ = now + 500;
+        }
+    }
+
+    void draw_vitals() {
+        refresh_health();
+        if (const auto health = game_features::player_health()) {
+            meter(text(Text::HealthLabel), static_cast<float>(health->current), static_cast<float>(health->maximum),
+                ImVec4(0.30f, 0.86f, 0.52f, 1.0f));
+            if (health->stamina && health->maximum_stamina)
+                meter(text(Text::StaminaLabel), *health->stamina, *health->maximum_stamina, ImVec4(0.30f, 0.66f, 1.0f, 1.0f));
+        } else {
+            ImGui::TextDisabled("%s", text(Text::HealthUnknown));
+        }
+    }
+
+    void draw_dashboard() {
+        if (begin_card(text(Text::StatusOverview))) draw_vitals();
+        end_card();
+        if (begin_card(text(Text::QuickActions))) {
+            int i = 0;
+            if (grid_button(text(Text::RestoreHealth), 3, i++, game_features::health_available())) game_features::restore_health();
+            if (grid_button(text(Text::RefillArmour), 3, i++, trainer_features::armour_available())) trainer_features::refill_armour();
+            if (grid_button(text(Text::ClearWantedLevel), 3, i++, game_features::wanted_level_available())) game_features::clear_wanted_level();
+            if (grid_button(text(Text::TeleportToWaypoint), 3, i++, game_features::waypoint_teleport_available())) game_features::teleport_to_waypoint();
+            if (grid_button(text(Text::TeleportForward), 3, i++, game_features::location_controls_available()))
+                game_features::teleport_forward(tp_forward_distance_);
+            if (grid_button(text(Text::TeleportBack), 3, i++, game_features::previous_position_available()))
+                game_features::teleport_to_previous_position();
+            if (grid_button(text(Text::RepairVehicle), 3, i++, game_features::vehicle_repair_available())) game_features::repair_current_vehicle();
+            if (grid_button(text(Text::RefillFuel), 3, i++, trainer_features::fuel_available())) trainer_features::refill_fuel();
+            if (grid_button(text(Text::RefillCurrentWeapon), 3, i++, game_features::ammo_refill_available())) game_features::refill_current_weapon();
+            if (grid_button(text(Text::GiveAllWeapons), 3, i++, game_features::give_all_weapons_available() &&
+                    !game_features::give_all_weapons_busy() && !game_features::weapon_acquisition_pending()))
+                game_features::give_all_weapons(loadout_weapons());
+            if (grid_button(text(Text::MakeVehicleOwned), 3, i++, vehicle_spawn::ownership_available()))
+                vehicle_spawn::make_current_vehicle_owned();
+            if (grid_button(text(Text::RemoveCurrentTracker), 3, i++, vehicle_spawn::tracker_tools_available()))
+                vehicle_spawn::remove_current_tracker();
+        }
+        end_card();
+        if (begin_card(text(Text::QuickToggles))) {
+            bool invincible = game_features::invincibility_enabled();
+            ImGui::BeginDisabled(!game_features::invincibility_available());
+            if (toggle(text(Text::Invincibility), &invincible)) game_features::toggle_invincibility();
+            ImGui::EndDisabled();
+            automation_toggle(game_features::Automation::NeverWanted, Text::NeverWanted);
+            automation_toggle(game_features::Automation::AutoHeal, Text::AutoHeal);
+            bool infinite_ammo = game_features::infinite_ammo_enabled();
+            ImGui::BeginDisabled(!game_features::infinite_ammo_available());
+            if (toggle(text(Text::InfiniteAmmoClip), &infinite_ammo)) game_features::set_infinite_ammo(infinite_ammo);
+            ImGui::EndDisabled();
+            player_toggle(trainer_features::Toggle::NoRagdoll, Text::NoRagdoll);
+            player_toggle(trainer_features::Toggle::Noclip, Text::Noclip);
+        }
+        end_card();
+    }
+
+    void draw_player() {
+        if (begin_card(text(Text::PlayerSection))) {
+            draw_vitals();
+            ImGui::Spacing();
+            int i = 0;
+            if (grid_button(text(Text::RestoreHealth), 3, i++, game_features::health_available())) game_features::restore_health();
+            if (grid_button(text(Text::RefillArmour), 3, i++, trainer_features::armour_available())) trainer_features::refill_armour();
+            if (grid_button(text(Text::RestoreStamina), 3, i++, game_features::stamina_available())) game_features::restore_stamina();
+            bool invincible = game_features::invincibility_enabled();
+            ImGui::BeginDisabled(!game_features::invincibility_available());
+            if (toggle(text(Text::Invincibility), &invincible)) game_features::toggle_invincibility();
+            ImGui::EndDisabled();
+            hint(text(Text::InvincibilityHelp));
+            if (ImGui::TreeNode(text(Text::StaminaModifiers))) {
+                ImGui::SliderFloat(text(Text::StaminaDepletion), &stamina_depletion_, 0.0f, 5.0f, "%.2fx");
+                ImGui::SliderFloat(text(Text::StaminaRecharge), &stamina_recharge_, 0.0f, 5.0f, "%.2fx");
+                ImGui::BeginDisabled(!game_features::stamina_modifiers_available());
+                if (ImGui::Button(text(Text::ApplyStaminaModifiers)))
+                    game_features::set_stamina_modifiers(stamina_depletion_, stamina_recharge_);
                 ImGui::SameLine();
-                ImGui::TextColored(invincible ? ImVec4(0.38f, 0.88f, 0.56f, 1.0f)
-                                              : ImVec4(0.68f, 0.70f, 0.75f, 1.0f),
-                    "%s", text(invincible ? Text::On : Text::Off));
-                ImGui::BeginDisabled(!game_features::invincibility_available());
-                if (ImGui::Button(text(invincible ? Text::DisableInvincibility : Text::EnableInvincibility))) {
-                    game_features::toggle_invincibility();
-                }
+                if (ImGui::Button(text(Text::RestoreStaminaModifiers))) game_features::reset_stamina_modifiers();
                 ImGui::EndDisabled();
-                ImGui::TextWrapped("%s", text(Text::InvincibilityHelp));
-                ImGui::Spacing();
-                ImGui::BeginDisabled(!game_features::stamina_available());
-                if (ImGui::Button(text(Text::RestoreStamina))) game_features::restore_stamina();
-                ImGui::EndDisabled();
-                if (ImGui::CollapsingHeader(text(Text::StaminaModifiers))) {
-                    ImGui::SliderFloat(text(Text::StaminaDepletion), &stamina_depletion_, 0.0f, 5.0f, "%.2fx");
-                    ImGui::SliderFloat(text(Text::StaminaRecharge), &stamina_recharge_, 0.0f, 5.0f, "%.2fx");
-                    ImGui::BeginDisabled(!game_features::stamina_modifiers_available());
-                    if (ImGui::Button(text(Text::ApplyStaminaModifiers))) {
-                        game_features::set_stamina_modifiers(stamina_depletion_, stamina_recharge_);
-                    }
-                    ImGui::SameLine();
-                    if (ImGui::Button(text(Text::RestoreStaminaModifiers))) game_features::reset_stamina_modifiers();
-                    ImGui::EndDisabled();
-                }
-                ImGui::BeginDisabled(!game_features::wanted_level_available());
-                if (ImGui::Button(text(Text::ClearWantedLevel))) game_features::clear_wanted_level();
-                ImGui::EndDisabled();
-                ImGui::SliderInt(text(Text::WantedLevel), &wanted_level_, 0, 6);
-                ImGui::BeginDisabled(!game_features::wanted_level_available());
-                if (ImGui::Button(text(Text::SetWantedLevel))) {
-                    game_features::set_wanted_level(wanted_level_);
-                }
-                ImGui::EndDisabled();
-                ImGui::SliderInt(text(Text::MaxWantedLevel), &max_wanted_level_, 0, 6);
-                ImGui::BeginDisabled(!game_features::wanted_level_available());
-                if (ImGui::Button(text(Text::ApplyWantedLevel))) {
-                    game_features::set_max_wanted_level(max_wanted_level_);
-                }
-                ImGui::EndDisabled();
-                ImGui::Spacing();
-                ImGui::BeginDisabled(!game_features::waypoint_teleport_available());
-                if (ImGui::Button(text(Text::TeleportToWaypoint))) {
-                    game_features::teleport_to_waypoint();
-                }
-                ImGui::EndDisabled();
-                if (trainer_features::teleport_busy() && ImGui::Button(text(Text::CancelTeleport)))
-                    trainer_features::cancel_teleport();
-                ImGui::Spacing();
-                ImGui::SetNextItemWidth(220.0f * dpi_scale_);
-                ImGui::InputScalar(text(Text::CashAmount), ImGuiDataType_S64, &cash_amount_);
-                ImGui::BeginDisabled(!game_features::cash_available());
-                if (ImGui::Button(text(Text::SetCash))) game_features::set_cash(cash_amount_);
-                ImGui::EndDisabled();
-                ImGui::BeginDisabled(!player_progress::cash_transactions_available() ||
-                    player_progress::cash_busy() || cash_amount_ <= 0 || cash_amount_ > 10000000);
-                if (ImGui::Button(text(Text::AddCash))) player_progress::add_cash(cash_amount_);
-                ImGui::EndDisabled();
-                ImGui::TextDisabled("%s", text(game_features::status()));
-                const auto runtime_status = utf8(native_invoker::status());
-                ImGui::TextWrapped(text(Text::NativeRuntime), runtime_status.c_str());
-                ImGui::EndTabItem();
+                ImGui::TreePop();
             }
-            if (ImGui::BeginTabItem(text(Text::AttributesTab))) {
-                ImGui::TextWrapped("%s", text(Text::ProgressHelp));
-                ImGui::RadioButton(text(Text::CharacterLucia), &progress_character_, 0);
+        }
+        end_card();
+        if (begin_card(text(Text::ProtectionSection))) {
+            player_toggle(trainer_features::Toggle::NoRagdoll, Text::NoRagdoll);
+            player_toggle(trainer_features::Toggle::Invisible, Text::Invisible);
+            player_toggle(trainer_features::Toggle::LongBreath, Text::LongBreath);
+            player_toggle(trainer_features::Toggle::Noclip, Text::Noclip);
+            if (trainer_features::enabled(trainer_features::Toggle::Noclip)) {
+                if (ImGui::SliderFloat(text(Text::NoclipSpeed), &noclip_speed_, 1.0f, 100.0f, "%.1f"))
+                    trainer_features::set_noclip_speed(noclip_speed_);
+                hint(text(Text::NoclipHelp));
+            }
+        }
+        end_card();
+        if (begin_card(text(Text::WantedSection))) {
+            automation_toggle(game_features::Automation::NeverWanted, Text::NeverWanted);
+            ImGui::BeginDisabled(!game_features::wanted_level_available());
+            if (ImGui::Button(text(Text::ClearWantedLevel))) game_features::clear_wanted_level();
+            ImGui::SliderInt(text(Text::WantedLevel), &wanted_level_, 0, 6);
+            ImGui::SameLine();
+            if (ImGui::Button(text(Text::SetWantedLevel))) game_features::set_wanted_level(wanted_level_);
+            ImGui::SliderInt(text(Text::MaxWantedLevel), &max_wanted_level_, 0, 6);
+            ImGui::SameLine();
+            if (ImGui::Button(text(Text::ApplyWantedLevel))) game_features::set_max_wanted_level(max_wanted_level_);
+            ImGui::EndDisabled();
+        }
+        end_card();
+        if (begin_card(text(Text::CashSection))) {
+            ImGui::SetNextItemWidth(220.0f * dpi_scale_);
+            ImGui::InputScalar(text(Text::CashAmount), ImGuiDataType_S64, &cash_amount_);
+            for (const std::int64_t preset : {100000ll, 1000000ll, 10000000ll}) {
+                char label[32]{};
+                sprintf_s(label, "$%lld", static_cast<long long>(preset));
+                if (ImGui::SmallButton(label)) cash_amount_ = preset;
                 ImGui::SameLine();
-                ImGui::RadioButton(text(Text::CharacterJason), &progress_character_, 1);
-                const Text labels[]{Text::AttributeHealth, Text::AttributeStamina, Text::AttributeMelee, Text::AttributeFocus};
-                for (int i = 0; i < 4; ++i)
-                    ImGui::SliderInt(text(labels[i]), &attribute_ranks_[progress_character_][i], 0, 100);
-                ImGui::BeginDisabled(!player_progress::attributes_available());
-                if (ImGui::Button(text(Text::ApplyAttributes)))
-                    player_progress::set_attributes(progress_character_, attribute_ranks_[progress_character_]);
-                ImGui::EndDisabled();
-                ImGui::SliderInt(text(Text::CriminalRecord), &criminal_record_[progress_character_], 0, 3);
-                ImGui::BeginDisabled(!player_progress::criminal_record_available());
-                if (ImGui::Button(text(Text::ApplyCriminalRecord)))
-                    player_progress::set_criminal_record(progress_character_, criminal_record_[progress_character_]);
-                ImGui::EndDisabled();
-                ImGui::Separator();
-                ImGui::SliderInt(text(Text::RelationshipPoints), &relationship_points_, 0, 100);
-                ImGui::BeginDisabled(!player_progress::relationship_available());
-                if (ImGui::Button(text(Text::ApplyRelationship))) player_progress::set_relationship(relationship_points_);
-                ImGui::EndDisabled();
-                ImGui::TextWrapped("%s", text(game_features::status()));
-                ImGui::EndTabItem();
             }
-            if (ImGui::BeginTabItem(text(Text::VehicleTab))) {
-                ImGui::Spacing();
-                ImGui::SeparatorText(text(Text::SpawnVehicleSection));
-                if (ImGui::BeginCombo(text(Text::SpawnCategory), spawn_category_ < 0 ? text(Text::SpawnAllCategories) :
-                        text(vehicle_spawn::category_name(static_cast<std::size_t>(spawn_category_))))) {
-                    if (ImGui::Selectable(text(Text::SpawnAllCategories), spawn_category_ < 0)) spawn_category_ = -1;
-                    for (std::size_t i = 0; i < vehicle_spawn::category_count(); ++i)
-                        if (ImGui::Selectable(text(vehicle_spawn::category_name(i)), spawn_category_ == static_cast<int>(i)))
-                            spawn_category_ = static_cast<int>(i);
-                    ImGui::EndCombo();
-                }
-                ImGui::InputText(text(Text::SpawnSearch), spawn_search_, sizeof(spawn_search_));
-                const auto matches = [this](std::size_t index) {
-                    return (spawn_category_ < 0 || vehicle_spawn::preset_category(index) == static_cast<std::size_t>(spawn_category_)) &&
-                        vehicle_spawn::preset_matches(index, spawn_search_);
-                };
-                unsigned matching_models{};
-                for (std::size_t i = 1; i < vehicle_spawn::preset_count(); ++i)
-                    if (matches(i)) ++matching_models;
-                ImGui::TextDisabled(text(Text::SpawnModelCount), matching_models,
-                    static_cast<unsigned>(vehicle_spawn::preset_count() - 1));
-                if (ImGui::BeginCombo(text(Text::SpawnModel), vehicle_spawn::preset_name(spawn_preset_, language_),
-                        ImGuiComboFlags_HeightLarge)) {
-                    if (ImGui::Selectable(text(Text::SpawnCurrentModel), spawn_preset_ == 0)) spawn_preset_ = 0;
-                    ImGui::Separator();
-                    for (std::size_t i = 1; i < vehicle_spawn::preset_count(); ++i) {
-                        if (!matches(i)) continue;
-                        ImGui::PushID(static_cast<int>(i));
-                        if (ImGui::Selectable(vehicle_spawn::preset_name(i, language_), spawn_preset_ == i)) spawn_preset_ = i;
-                        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", vehicle_spawn::preset_internal_name(i));
-                        if (spawn_preset_ == i) ImGui::SetItemDefaultFocus();
-                        ImGui::PopID();
+            ImGui::NewLine();
+            ImGui::BeginDisabled(!game_features::cash_available());
+            if (ImGui::Button(text(Text::SetCash))) game_features::set_cash(cash_amount_);
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            ImGui::BeginDisabled(!player_progress::cash_transactions_available() ||
+                player_progress::cash_busy() || cash_amount_ <= 0 || cash_amount_ > 10000000);
+            if (ImGui::Button(text(Text::AddCash))) player_progress::add_cash(cash_amount_);
+            ImGui::EndDisabled();
+        }
+        end_card();
+    }
+
+    void draw_attributes() {
+        if (begin_card(plain(Text::AttributesTab).c_str())) {
+            hint(text(Text::ProgressHelp));
+            ImGui::RadioButton(text(Text::CharacterLucia), &progress_character_, 0);
+            ImGui::SameLine();
+            ImGui::RadioButton(text(Text::CharacterJason), &progress_character_, 1);
+            const Text labels[]{Text::AttributeHealth, Text::AttributeStamina, Text::AttributeMelee, Text::AttributeFocus};
+            for (int i = 0; i < 4; ++i)
+                ImGui::SliderInt(text(labels[i]), &attribute_ranks_[progress_character_][i], 0, 100);
+            ImGui::BeginDisabled(!player_progress::attributes_available());
+            if (ImGui::Button(text(Text::ApplyAttributes)))
+                player_progress::set_attributes(progress_character_, attribute_ranks_[progress_character_]);
+            ImGui::EndDisabled();
+            ImGui::SliderInt(text(Text::CriminalRecord), &criminal_record_[progress_character_], 0, 3);
+            ImGui::BeginDisabled(!player_progress::criminal_record_available());
+            if (ImGui::Button(text(Text::ApplyCriminalRecord)))
+                player_progress::set_criminal_record(progress_character_, criminal_record_[progress_character_]);
+            ImGui::EndDisabled();
+        }
+        end_card();
+        if (begin_card(text(Text::RelationshipPoints))) {
+            ImGui::SliderInt(text(Text::RelationshipPoints), &relationship_points_, 0, 100);
+            ImGui::BeginDisabled(!player_progress::relationship_available());
+            if (ImGui::Button(text(Text::ApplyRelationship))) player_progress::set_relationship(relationship_points_);
+            ImGui::EndDisabled();
+        }
+        end_card();
+    }
+
+    void draw_vehicle() {
+        if (begin_card(text(Text::SpawnVehicleSection))) {
+            if (ImGui::BeginCombo(text(Text::SpawnCategory), spawn_category_ < 0 ? text(Text::SpawnAllCategories) :
+                    text(vehicle_spawn::category_name(static_cast<std::size_t>(spawn_category_))))) {
+                if (ImGui::Selectable(text(Text::SpawnAllCategories), spawn_category_ < 0)) spawn_category_ = -1;
+                for (std::size_t i = 0; i < vehicle_spawn::category_count(); ++i)
+                    if (ImGui::Selectable(text(vehicle_spawn::category_name(i)), spawn_category_ == static_cast<int>(i)))
+                        spawn_category_ = static_cast<int>(i);
+                ImGui::EndCombo();
+            }
+            ImGui::InputTextWithHint(text(Text::SpawnSearch), "Zentorno, Infernus…", spawn_search_, sizeof(spawn_search_));
+            const auto matches = [this](std::size_t index) {
+                return (spawn_category_ < 0 || vehicle_spawn::preset_category(index) == static_cast<std::size_t>(spawn_category_)) &&
+                    vehicle_spawn::preset_matches(index, spawn_search_);
+            };
+            unsigned matching_models{};
+            for (std::size_t i = 1; i < vehicle_spawn::preset_count(); ++i)
+                if (matches(i)) ++matching_models;
+            ImGui::TextDisabled(text(Text::SpawnModelCount), matching_models,
+                static_cast<unsigned>(vehicle_spawn::preset_count() - 1));
+            if (ImGui::BeginListBox("##spawn_models", ImVec2(-1, 150 * dpi_scale_))) {
+                if (ImGui::Selectable(text(Text::SpawnCurrentModel), spawn_preset_ == 0)) spawn_preset_ = 0;
+                for (std::size_t i = 1; i < vehicle_spawn::preset_count(); ++i) {
+                    if (!matches(i)) continue;
+                    ImGui::PushID(static_cast<int>(i));
+                    if (ImGui::Selectable(vehicle_spawn::preset_name(i, language_), spawn_preset_ == i,
+                            ImGuiSelectableFlags_AllowDoubleClick)) {
+                        spawn_preset_ = i;
+                        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && vehicle_spawn::available() && !vehicle_spawn::busy())
+                            vehicle_spawn::spawn(spawn_preset_, spawn_distance_, false, spawn_without_tracker_, spawn_make_owned_);
                     }
-                    if (!matching_models) ImGui::TextDisabled("%s", text(Text::SpawnNoMatches));
-                    ImGui::EndCombo();
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", vehicle_spawn::preset_internal_name(i));
+                    ImGui::PopID();
                 }
-                ImGui::TextWrapped(text(Text::SpawnSelected), vehicle_spawn::preset_name(spawn_preset_, language_));
-                static SavedModels saved;
-                ImGui::SeparatorText("Mis modelos");
-                ImGui::BeginDisabled(!spawn_preset_ || std::find(saved.models.begin(), saved.models.end(), spawn_preset_) != saved.models.end());
-                if (ImGui::Button("Guardar modelo seleccionado")) saved.save(spawn_preset_);
-                ImGui::EndDisabled();
-                if (saved.error) ImGui::TextDisabled("Error al acceder a los modelos guardados.");
-                if (ImGui::BeginCombo("Recuperar modelo", "Seleccionar modelo guardado")) {
-                    for (auto index : saved.models) {
-                        ImGui::PushID(static_cast<int>(index));
-                        if (ImGui::Selectable(vehicle_spawn::preset_name(index, language_), spawn_preset_ == index)) spawn_preset_ = index;
-                        ImGui::PopID();
-                    }
-                    ImGui::EndCombo();
+                if (!matching_models) ImGui::TextDisabled("%s", text(Text::SpawnNoMatches));
+                ImGui::EndListBox();
+            }
+            ImGui::TextWrapped(text(Text::SpawnSelected), vehicle_spawn::preset_name(spawn_preset_, language_));
+            static SavedModels saved;
+            ImGui::BeginDisabled(!spawn_preset_ ||
+                std::find(saved.models.begin(), saved.models.end(), spawn_preset_) != saved.models.end());
+            if (ImGui::Button(text(Text::SaveSelectedModel))) saved.save(spawn_preset_);
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(-1);
+            if (ImGui::BeginCombo("##saved_models", text(Text::SavedModelsPrompt))) {
+                for (auto index : saved.models) {
+                    ImGui::PushID(static_cast<int>(index));
+                    if (ImGui::Selectable(vehicle_spawn::preset_name(index, language_), spawn_preset_ == index)) spawn_preset_ = index;
+                    ImGui::PopID();
                 }
-                if (auto status = vehicle_spawn::tracker_status(language_))
-                    ImGui::TextWrapped(text(Text::TrackerLastSpawn), status);
-                bool vitello = std::string_view(vehicle_spawn::preset_internal_name(spawn_preset_)) == "vitello";
-                if (vitello) ImGui::Checkbox("Solicitar variante TUNER del Vitello (experimental)", &spawn_tuner_);
-                ImGui::Checkbox(text(Text::SpawnWithoutTracker), &spawn_without_tracker_);
-                ImGui::BeginDisabled(!vehicle_spawn::available() || vehicle_spawn::busy());
-                ImGui::SliderFloat(text(Text::SpawnDistance), &spawn_distance_, 5.0f, 30.0f, "%.0f");
-                if (ImGui::Button(text(Text::SpawnVehicle)))
-                    vehicle_spawn::spawn(spawn_preset_, spawn_distance_, vitello && spawn_tuner_, spawn_without_tracker_);
-                ImGui::EndDisabled();
-                if (vehicle_spawn::busy() && ImGui::Button(text(Text::StopVehicleSpawn))) vehicle_spawn::cancel();
-                ImGui::TextWrapped("%s", text(Text::SpawnHelp));
-                ImGui::TextWrapped("%s", text(Text::SpawnSpecialHelp));
-                ImGui::Separator();
-                ImGui::BeginDisabled(!game_features::vehicle_repair_available());
-                if (ImGui::Button(text(Text::RepairVehicle))) game_features::repair_current_vehicle();
-                ImGui::EndDisabled();
-                ImGui::BeginDisabled(!game_features::vehicle_controls_available());
-                if (ImGui::Button(text(Text::EngineOn))) game_features::set_vehicle_engine(true);
-                ImGui::SameLine();
-                if (ImGui::Button(text(Text::EngineOff))) game_features::set_vehicle_engine(false);
-                if (ImGui::Button(text(Text::CleanVehicle))) game_features::clean_current_vehicle();
-                if (ImGui::Button(text(Text::UprightVehicle))) game_features::upright_current_vehicle();
-                ImGui::EndDisabled();
-                ImGui::BeginDisabled(!trainer_features::fuel_available());
-                if (ImGui::Button(text(Text::RefillFuel))) trainer_features::refill_fuel();
-                ImGui::EndDisabled();
-                bool protected_tyres = trainer_features::enabled(trainer_features::Toggle::BulletproofTyres);
-                ImGui::BeginDisabled(!trainer_features::available(trainer_features::Toggle::BulletproofTyres));
-                if (ImGui::Checkbox(text(Text::BulletproofTyres), &protected_tyres))
-                    trainer_features::set_enabled(trainer_features::Toggle::BulletproofTyres, protected_tyres);
-                ImGui::EndDisabled();
-                bool invincible_vehicle = trainer_features::enabled(trainer_features::Toggle::VehicleInvincible);
-                ImGui::BeginDisabled(!trainer_features::available(trainer_features::Toggle::VehicleInvincible));
-                if (ImGui::Checkbox(text(Text::VehicleInvincibility), &invincible_vehicle))
-                    trainer_features::set_enabled(trainer_features::Toggle::VehicleInvincible, invincible_vehicle);
-                ImGui::EndDisabled();
-                bool nitro = trainer_features::enabled(trainer_features::Toggle::Nitro);
-                ImGui::BeginDisabled(!trainer_features::available(trainer_features::Toggle::Nitro));
-                if (ImGui::Checkbox(text(Text::Nitro), &nitro))
-                    trainer_features::set_enabled(trainer_features::Toggle::Nitro, nitro);
-                ImGui::EndDisabled();
-                ImGui::TextWrapped("%s", text(Text::NitroHelp));
-                ImGui::TextWrapped("%s", text(game_features::status()));
-                ImGui::EndTabItem();
+                if (saved.models.empty()) ImGui::TextDisabled("%s", text(Text::SpawnNoMatches));
+                ImGui::EndCombo();
             }
-            if (ImGui::BeginTabItem(text(Text::WeaponsTab))) {
-                ImGui::Spacing();
-                draw_weapon_acquisition();
-                ImGui::Separator();
-                ImGui::BeginDisabled(!game_features::ammo_refill_available());
-                if (ImGui::Button(text(Text::RefillCurrentWeapon))) game_features::refill_current_weapon();
-                ImGui::EndDisabled();
-                bool infinite_ammo = game_features::infinite_ammo_enabled();
-                ImGui::BeginDisabled(!game_features::infinite_ammo_available());
-                if (ImGui::Checkbox(text(Text::InfiniteAmmoClip), &infinite_ammo)) game_features::set_infinite_ammo(infinite_ammo);
-                ImGui::EndDisabled();
-                ImGui::TextWrapped("%s", text(game_features::status()));
-                ImGui::EndTabItem();
-            }
-            if (ImGui::BeginTabItem(text(Text::MapTab))) {
-                draw_map();
-                if (trainer_features::teleport_busy() && ImGui::Button(text(Text::CancelTeleport)))
-                    trainer_features::cancel_teleport();
-                ImGui::TextWrapped("%s", text(game_features::status()));
-                ImGui::EndTabItem();
-            }
-            if (ImGui::BeginTabItem(text(Text::WorldTab))) {
-                draw_world();
-                ImGui::TextWrapped("%s", text(game_features::status()));
-                ImGui::EndTabItem();
-            }
-            if (ImGui::BeginTabItem(text(Text::SessionTab))) {
-                ImGui::Spacing();
-                ImGui::TextUnformatted(text(Text::QqGroup));
-                ImGui::Text("VIctory PID  %lu", GetCurrentProcessId());
-                const auto path = gta6master_log::file_path();
-                if (!path.empty()) {
-                    ImGui::Spacing();
-                    ImGui::TextUnformatted(text(Text::LogFile));
-                    const auto log_path = utf8(path);
-                    ImGui::TextWrapped("%s", log_path.c_str());
+            if (saved.error) hint(text(Text::SavedModelsError));
+            const bool vitello = std::string_view(vehicle_spawn::preset_internal_name(spawn_preset_)) == "vitello";
+            if (vitello) toggle(text(Text::VitelloTuner), &spawn_tuner_);
+            toggle(text(Text::SpawnWithoutTracker), &spawn_without_tracker_);
+            toggle(text(Text::SpawnAsOwned), &spawn_make_owned_);
+            ImGui::BeginDisabled(!vehicle_spawn::available() || vehicle_spawn::busy());
+            ImGui::SliderFloat(text(Text::SpawnDistance), &spawn_distance_, 5.0f, 30.0f, "%.0f m");
+            if (ImGui::Button(text(Text::SpawnVehicle), ImVec2(-1, 36 * dpi_scale_)))
+                vehicle_spawn::spawn(spawn_preset_, spawn_distance_, vitello && spawn_tuner_, spawn_without_tracker_, spawn_make_owned_);
+            ImGui::EndDisabled();
+            if (auto status = vehicle_spawn::tracker_status(language_))
+                ImGui::TextWrapped(text(Text::TrackerLastSpawn), status);
+            if (vehicle_spawn::busy() && ImGui::Button(text(Text::StopVehicleSpawn))) vehicle_spawn::cancel();
+            hint(text(Text::SpawnHelp));
+            hint(text(Text::SpawnSpecialHelp));
+        }
+        end_card();
+        if (begin_card(text(Text::VehicleMaintenance))) {
+            int i = 0;
+            if (grid_button(text(Text::RepairVehicle), 3, i++, game_features::vehicle_repair_available())) game_features::repair_current_vehicle();
+            if (grid_button(text(Text::CleanVehicle), 3, i++, game_features::vehicle_controls_available())) game_features::clean_current_vehicle();
+            if (grid_button(text(Text::UprightVehicle), 3, i++, game_features::vehicle_controls_available())) game_features::upright_current_vehicle();
+            if (grid_button(text(Text::EngineOn), 3, i++, game_features::vehicle_controls_available())) game_features::set_vehicle_engine(true);
+            if (grid_button(text(Text::EngineOff), 3, i++, game_features::vehicle_controls_available())) game_features::set_vehicle_engine(false);
+            if (grid_button(text(Text::RefillFuel), 3, i++, trainer_features::fuel_available())) trainer_features::refill_fuel();
+            if (grid_button(text(Text::MakeVehicleOwned), 2, 0, vehicle_spawn::ownership_available()))
+                vehicle_spawn::make_current_vehicle_owned();
+            if (grid_button(text(Text::RemoveCurrentTracker), 2, 1, vehicle_spawn::tracker_tools_available()))
+                vehicle_spawn::remove_current_tracker();
+            hint(text(Text::OwnershipHelp));
+            automation_toggle(game_features::Automation::AutoRepair, Text::AutoRepair);
+            automation_toggle(game_features::Automation::AutoClean, Text::AutoClean);
+        }
+        end_card();
+        if (begin_card(text(Text::VehicleUpgrades))) {
+            player_toggle(trainer_features::Toggle::BulletproofTyres, Text::BulletproofTyres);
+            player_toggle(trainer_features::Toggle::VehicleInvincible, Text::VehicleInvincibility);
+            player_toggle(trainer_features::Toggle::Nitro, Text::Nitro);
+            hint(text(Text::NitroHelp));
+        }
+        end_card();
+    }
+
+    static std::vector<std::uint32_t> loadout_weapons() {
+        std::vector<std::uint32_t> keys;
+        for (const auto& weapon : weapon_presets)
+            if (weapon.category <= 11 || include_equipment_) keys.push_back(weapon.key); // 12/13: sports, equipment
+        return keys;
+    }
+
+    void draw_give_all_weapons() {
+        ImGui::BeginDisabled(!game_features::give_all_weapons_available() || game_features::give_all_weapons_busy() ||
+            game_features::weapon_acquisition_pending());
+        if (ImGui::Button(text(Text::GiveAllWeapons), ImVec2(-1, 40 * dpi_scale_)))
+            game_features::give_all_weapons(loadout_weapons());
+        ImGui::EndDisabled();
+        if (game_features::give_all_weapons_busy()) {
+            const auto progress = game_features::give_all_weapons_progress();
+            char overlay[64]{};
+            sprintf_s(overlay, "%zu / %zu", progress.processed, progress.total);
+            ImGui::ProgressBar(progress.total ? static_cast<float>(progress.processed) / progress.total : 0.0f,
+                ImVec2(-1, 0), overlay);
+            if (ImGui::Button(text(Text::CancelGiveAllWeapons))) game_features::cancel_give_all_weapons();
+        } else if (const auto progress = game_features::give_all_weapons_progress(); progress.total) {
+            ImGui::TextDisabled(text(Text::GiveAllWeaponsSummary), progress.granted, progress.skipped);
+        }
+    }
+
+    void draw_weapons() {
+        if (begin_card(text(Text::GiveAllWeaponsSection))) {
+            hint(text(Text::GiveAllWeaponsHelp));
+            ImGui::BeginDisabled(game_features::give_all_weapons_busy());
+            toggle(text(Text::IncludeEquipment), &include_equipment_);
+            ImGui::EndDisabled();
+            draw_give_all_weapons();
+        }
+        end_card();
+        if (begin_card(plain(Text::WeaponsTab).c_str())) draw_weapon_acquisition();
+        end_card();
+        if (begin_card(text(Text::AmmoSection))) {
+            ImGui::BeginDisabled(!game_features::ammo_refill_available());
+            if (ImGui::Button(text(Text::RefillCurrentWeapon))) game_features::refill_current_weapon();
+            ImGui::EndDisabled();
+            bool infinite_ammo = game_features::infinite_ammo_enabled();
+            ImGui::BeginDisabled(!game_features::infinite_ammo_available());
+            if (toggle(text(Text::InfiniteAmmoClip), &infinite_ammo)) game_features::set_infinite_ammo(infinite_ammo);
+            ImGui::EndDisabled();
+        }
+        end_card();
+    }
+
+    void draw_teleport_card() {
+        if (begin_card(text(Text::TeleportSection))) {
+            ImGui::SetNextItemWidth(200 * dpi_scale_);
+            if (ImGui::SliderFloat(text(Text::TeleportForwardDistance), &tp_forward_distance_, 1.0f, 200.0f, "%.0f m"))
+                settings_dirty_ = true;
+            int i = 0;
+            if (grid_button(text(Text::TeleportToWaypoint), 3, i++, game_features::waypoint_teleport_available())) game_features::teleport_to_waypoint();
+            if (grid_button(text(Text::TeleportForward), 3, i++, game_features::location_controls_available()))
+                game_features::teleport_forward(tp_forward_distance_);
+            if (grid_button(text(Text::TeleportBack), 3, i++, game_features::previous_position_available()))
+                game_features::teleport_to_previous_position();
+            if (trainer_features::teleport_busy() && ImGui::Button(text(Text::CancelTeleport))) trainer_features::cancel_teleport();
+        }
+        end_card();
+    }
+
+    void draw_automation() {
+        if (begin_card(text(Text::AutomationPage))) {
+            hint(text(Text::AutomationHelp));
+            automation_toggle(game_features::Automation::AutoHeal, Text::AutoHeal);
+            automation_toggle(game_features::Automation::NeverWanted, Text::NeverWanted);
+            automation_toggle(game_features::Automation::AutoRepair, Text::AutoRepair);
+            automation_toggle(game_features::Automation::AutoClean, Text::AutoClean);
+            bool frozen = world_features::clock_frozen();
+            ImGui::BeginDisabled(!world_features::clock_available());
+            if (toggle(text(Text::FreezeClock), &frozen)) world_features::set_clock_freeze(frozen, clock_hour_, clock_minute_);
+            ImGui::EndDisabled();
+        }
+        end_card();
+    }
+
+    void draw_settings() {
+        if (begin_card(text(Text::Appearance))) {
+            const Text themes[]{Text::ThemeViolet, Text::ThemeCyan, Text::ThemeEmerald, Text::ThemeAmber, Text::ThemeRose};
+            for (int i = 0; i < static_cast<int>(std::size(themes)); ++i) {
+                if (i) ImGui::SameLine();
+                ImGui::PushID(i);
+                const ImVec4 color = accent_color(i);
+                ImGui::PushStyleColor(ImGuiCol_Button, color);
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, mix(color, ImVec4(1, 1, 1, 1), 0.2f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonActive, color);
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.05f, 0.05f, 0.08f, 1));
+                ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, theme_ == i ? 2.0f : 0.0f);
+                ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(1, 1, 1, 1));
+                if (ImGui::Button(text(themes[i]), ImVec2(0, 32 * dpi_scale_))) {
+                    theme_ = i;
+                    apply_theme();
+                    save_settings();
                 }
-                ImGui::EndTabItem();
+                ImGui::PopStyleColor();
+                ImGui::PopStyleVar();
+                ImGui::PopStyleColor(4);
+                ImGui::PopID();
             }
-            if (ImGui::BeginTabItem(text(Text::LogsTab))) {
-                const auto lines = gta6master_log::recent();
-                ImGui::BeginChild("Log output", ImVec2(0, 0), ImGuiChildFlags_Borders);
-                for (const auto& line : lines) {
-                    ImGui::TextWrapped("%s", line.c_str());
-                }
-                if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 8.0f) {
-                    ImGui::SetScrollHereY(1.0f);
-                }
-                ImGui::EndChild();
-                ImGui::EndTabItem();
+            ImGui::SetNextItemWidth(220 * dpi_scale_);
+            int percent = static_cast<int>(ui_scale_ * 100.0f + 0.5f);
+            if (ImGui::SliderInt(text(Text::InterfaceScale), &percent, 80, 140, "%d%%", ImGuiSliderFlags_AlwaysClamp)) {
+                ui_scale_ = static_cast<float>(percent) / 100.0f;
+                settings_dirty_ = true;
             }
+            if (toggle(text(Text::ShowNotifications), &notifications_)) save_settings();
+            hint(text(Text::SettingsSaved));
+        }
+        end_card();
+        if (begin_card(text(Text::AboutSection))) {
+            ImGui::TextUnformatted(text(Text::QqGroup));
+            ImGui::Text("VIctory PID  %lu", GetCurrentProcessId());
+            const auto runtime_status = utf8(native_invoker::status());
+            ImGui::TextWrapped(text(Text::NativeRuntime), runtime_status.c_str());
+            const auto path = gta6master_log::file_path();
+            if (!path.empty()) {
+                ImGui::TextDisabled("%s", text(Text::LogFile));
+                const auto log_path = utf8(path);
+                ImGui::TextWrapped("%s", log_path.c_str());
+            }
+        }
+        end_card();
+    }
+
+    void draw_logs() {
+        const auto lines = gta6master_log::recent();
+        log_filter_.Draw("##log_filter", -1);
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.04f, 0.045f, 0.06f, 1.0f));
+        ImGui::BeginChild("Log output", ImVec2(0, 0), ImGuiChildFlags_Borders);
+        for (const auto& line : lines) {
+            if (!log_filter_.PassFilter(line.c_str())) continue;
+            const bool failure = line.find("fail") != std::string::npos || line.find("Fail") != std::string::npos;
+            if (failure) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.48f, 0.48f, 1.0f));
+            ImGui::TextWrapped("%s", line.c_str());
+            if (failure) ImGui::PopStyleColor();
+        }
+        if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 8.0f) ImGui::SetScrollHereY(1.0f);
+        ImGui::EndChild();
+        ImGui::PopStyleColor();
+    }
+
+    void draw_scripts() {
+        if (ImGui::BeginTabBar("Scripts")) {
             if (ImGui::BeginTabItem(text(Text::ScriptsTab))) {
                 lua_scripts::draw_manager_tab(language_);
                 ImGui::EndTabItem();
@@ -772,10 +1129,167 @@ private:
             lua_scripts::draw_registered_tabs();
             ImGui::EndTabBar();
         }
+    }
+
+    void draw_notifications() {
+        const auto status = game_features::status();
+        const auto now = GetTickCount64();
+        if (status != last_status_) {
+            last_status_ = status;
+            status_changed_at_ = now;
+        }
+        if (!notifications_ || now - status_changed_at_ > 3500 || status_changed_at_ == 0) return;
+        const float alpha = std::clamp(1.0f - (static_cast<float>(now - status_changed_at_) - 2800.0f) / 700.0f, 0.0f, 1.0f);
+        const auto& io = ImGui::GetIO();
+        ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 18 * dpi_scale_, io.DisplaySize.y - 48 * dpi_scale_),
+            ImGuiCond_Always, ImVec2(1, 1));
+        ImGui::SetNextWindowBgAlpha(0.96f * alpha);
+        ImGui::PushStyleVar(ImGuiStyleVar_Alpha, alpha);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 10 * dpi_scale_);
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.12f, 0.13f, 0.17f, 1));
+        ImGui::PushStyleColor(ImGuiCol_Border, accent_color(theme_));
+        ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0), ImVec2(io.DisplaySize.x * 0.6f, FLT_MAX));
+        constexpr auto flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+            ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoSavedSettings;
+        if (ImGui::Begin("##toast", nullptr, flags)) {
+            ImGui::PushTextWrapPos(io.DisplaySize.x * 0.55f);
+            ImGui::TextUnformatted(text(status));
+            ImGui::PopTextWrapPos();
+        }
         ImGui::End();
+        ImGui::PopStyleColor(2);
+        ImGui::PopStyleVar(2);
+    }
+
+    HRESULT draw() {
+        ImGui_ImplDX11_NewFrame();
+        ImGui_ImplWin32_NewFrame();
+        ImGui::GetStyle().FontScaleMain = ui_scale_;
+        ImGui::NewFrame();
+        const auto& io = ImGui::GetIO();
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(io.DisplaySize);
+        constexpr auto flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+            ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus;
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+        ImGui::Begin("gta6master", nullptr, flags);
+        ImGui::PopStyleVar();
+        const ImVec4 accent = accent_color(theme_);
+        auto* draw_list = ImGui::GetWindowDrawList();
+        const float header_height = 48.0f * dpi_scale_;
+        const float footer_height = 30.0f * dpi_scale_;
+        const float sidebar_width = 190.0f * dpi_scale_;
+
+        // Header: gradient accent strip, title and runtime indicator. Doubles as the drag handle.
+        draw_list->AddRectFilledMultiColor(ImVec2(0, 0), ImVec2(io.DisplaySize.x, header_height),
+            ImGui::GetColorU32(mix(ImVec4(0.055f, 0.062f, 0.082f, 1), accent, 0.30f)),
+            ImGui::GetColorU32(ImVec4(0.055f, 0.062f, 0.082f, 1)),
+            ImGui::GetColorU32(ImVec4(0.055f, 0.062f, 0.082f, 1)),
+            ImGui::GetColorU32(mix(ImVec4(0.055f, 0.062f, 0.082f, 1), accent, 0.18f)));
+        draw_list->AddLine(ImVec2(0, header_height - 1), ImVec2(io.DisplaySize.x, header_height - 1),
+            ImGui::GetColorU32(ImVec4(accent.x, accent.y, accent.z, 0.55f)));
+        ImGui::SetCursorPos(ImVec2(20 * dpi_scale_, (header_height - ImGui::GetFontSize() * 1.25f) * 0.5f));
+        ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.25f);
+        ImGui::TextUnformatted(text(Text::AppTitle));
+        ImGui::PopFont();
+        ImGui::SameLine();
+        ImGui::TextDisabled("·  %s", plain(page_title(static_cast<Page>(page_))).c_str());
+        {
+            const bool ready = native_invoker::ready();
+            const char* label = text(ready ? Text::RuntimeReady : Text::RuntimeNotReady);
+            const float label_width = ImGui::CalcTextSize(label).x + ImGui::CalcTextSize("Insert / Esc").x + 60 * dpi_scale_;
+            ImGui::SameLine(io.DisplaySize.x - label_width);
+            const ImVec2 dot = ImGui::GetCursorScreenPos();
+            draw_list->AddCircleFilled(ImVec2(dot.x + 5 * dpi_scale_, dot.y + ImGui::GetTextLineHeight() * 0.5f),
+                4.5f * dpi_scale_, ready ? IM_COL32(72, 220, 130, 255) : IM_COL32(240, 180, 60, 255));
+            ImGui::Dummy(ImVec2(14 * dpi_scale_, 0));
+            ImGui::SameLine();
+            ImGui::TextUnformatted(label);
+            ImGui::SameLine();
+            ImGui::TextDisabled("  Insert / Esc");
+        }
+
+        // Sidebar navigation.
+        ImGui::SetCursorPos(ImVec2(0, header_height));
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.045f, 0.050f, 0.068f, 1.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10 * dpi_scale_, 12 * dpi_scale_));
+        ImGui::BeginChild("##sidebar", ImVec2(sidebar_width, io.DisplaySize.y - header_height - footer_height),
+            ImGuiChildFlags_AlwaysUseWindowPadding);
+        for (int i = 0; i < static_cast<int>(Page::Count); ++i) {
+            const auto page = static_cast<Page>(i);
+            if (page == Page::Automation || page == Page::Scripts) {
+                ImGui::Spacing();
+                ImGui::Separator();
+                ImGui::Spacing();
+            }
+            const bool selected = page_ == i;
+            const ImVec2 start = ImGui::GetCursorScreenPos();
+            ImGui::PushStyleVar(ImGuiStyleVar_SelectableTextAlign, ImVec2(0, 0.5f));
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 8 * dpi_scale_);
+            const auto label = "   " + plain(page_title(page)) + "###nav" + std::to_string(i);
+            if (ImGui::Selectable(label.c_str(), selected, 0, ImVec2(0, 34 * dpi_scale_)) && !selected) {
+                page_ = i;
+                save_settings();
+            }
+            ImGui::PopStyleVar(2);
+            if (selected) {
+                draw_list = ImGui::GetWindowDrawList();
+                draw_list->AddRectFilled(ImVec2(start.x, start.y + 8 * dpi_scale_),
+                    ImVec2(start.x + 3.5f * dpi_scale_, start.y + 26 * dpi_scale_), ImGui::GetColorU32(accent), 2.0f);
+            }
+        }
+        ImGui::EndChild();
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor();
+
+        // Content area.
+        ImGui::SetCursorPos(ImVec2(sidebar_width, header_height));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(20 * dpi_scale_, 16 * dpi_scale_));
+        ImGui::BeginChild("##content", ImVec2(io.DisplaySize.x - sidebar_width, io.DisplaySize.y - header_height - footer_height),
+            ImGuiChildFlags_AlwaysUseWindowPadding);
+        switch (static_cast<Page>(page_)) {
+        case Page::Dashboard: draw_dashboard(); break;
+        case Page::Player: draw_player(); break;
+        case Page::Attributes: draw_attributes(); break;
+        case Page::Vehicle: draw_vehicle(); break;
+        case Page::Weapons: draw_weapons(); break;
+        case Page::Map:
+            draw_teleport_card();
+            if (begin_card(text(Text::SavedLocations))) draw_map();
+            end_card();
+            break;
+        case Page::World:
+            if (begin_card(plain(Text::WorldTab).c_str())) {
+                draw_world();
+                if (world_features::clock_frozen()) world_features::set_clock_freeze(true, clock_hour_, clock_minute_);
+            }
+            end_card();
+            break;
+        case Page::Automation: draw_automation(); break;
+        case Page::Scripts: draw_scripts(); break;
+        case Page::Logs: draw_logs(); break;
+        default: draw_settings(); break;
+        }
+        ImGui::EndChild();
+        ImGui::PopStyleVar();
+
+        // Footer status bar.
+        draw_list = ImGui::GetWindowDrawList();
+        const float footer_y = io.DisplaySize.y - footer_height;
+        draw_list->AddRectFilled(ImVec2(0, footer_y), io.DisplaySize, ImGui::GetColorU32(ImVec4(0.040f, 0.045f, 0.060f, 1)));
+        draw_list->AddLine(ImVec2(0, footer_y), ImVec2(io.DisplaySize.x, footer_y), ImGui::GetColorU32(ImGuiCol_Border));
+        ImGui::SetCursorPos(ImVec2(14 * dpi_scale_, footer_y + (footer_height - ImGui::GetTextLineHeight()) * 0.5f));
+        ImGui::TextDisabled("%s", text(game_features::status()));
+        ImGui::End();
+        draw_notifications();
+
+        if (settings_dirty_ && !ImGui::IsAnyItemActive()) {
+            settings_dirty_ = false;
+            save_settings();
+        }
         ImGui::Render();
 
-        constexpr float background[] = {0.071f, 0.078f, 0.094f, 1.0f};
+        constexpr float background[] = {0.055f, 0.062f, 0.082f, 1.0f};
         device_context_->OMSetRenderTargets(1, target_.GetAddressOf(), nullptr);
         device_context_->ClearRenderTargetView(target_.Get(), background);
         ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
@@ -817,6 +1331,18 @@ private:
     int weapon_category_{-1};
     ImGuiTextFilter weapon_filter_;
     float stamina_recharge_{1.0f};
+    int page_{};
+    int theme_{};
+    float ui_scale_{1.0f};
+    float grid_width_{};
+    float tp_forward_distance_{10.0f};
+    bool spawn_make_owned_{true};
+    bool notifications_{true};
+    static inline bool include_equipment_{};
+    bool settings_dirty_{};
+    Text last_status_{Text::RuntimeStarting};
+    ULONGLONG status_changed_at_{};
+    ImGuiTextFilter log_filter_;
     std::uint32_t selected_weather_{};
     bool class_registered_{};
     bool win32_ready_{};

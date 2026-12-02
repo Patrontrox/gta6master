@@ -26,5 +26,8 @@ bool set_weather(std::uint32_t hash);
 bool restore_weather();
 i18n::Text weather_name(std::uint32_t hash) noexcept;
 void restore_temporary_settings();
+void set_clock_freeze(bool enabled, int hour, int minute) noexcept;
+[[nodiscard]] bool clock_frozen() noexcept;
+void tick(); // Game script thread only.
 
 } // namespace world_features

@@ -305,6 +305,11 @@ void noclip_tick(Entity entity) {
 }
 } // namespace
 
+bool read_vehicle_part(Entity vehicle, std::uint32_t category, std::uint32_t& part) noexcept {
+    part = 0;
+    return vehicle.IsValid() && vehicle_part(vehicle, category, part);
+}
+
 bool available(Toggle feature) noexcept {
     if (!handlers({player, exists})) return false;
     switch (feature) {

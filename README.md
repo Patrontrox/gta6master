@@ -33,6 +33,22 @@ The translation catalog stores both languages for each built-in string. Keep for
 
 ## Features
 
+### Menu redesign (2026-12)
+
+- New layout: sidebar navigation, header with runtime indicator, grouped cards, switch-style toggles, health/stamina meters, footer status bar and fading notifications. Window enlarged to 900×640 (DPI-scaled).
+- **Dashboard** page with vitals, a quick-action grid and the most-used toggles.
+- **Settings** page: five accent themes, 80–140 % interface scale, notifications on/off. Settings (theme, last page, scale, teleport distance) persist in `%LOCALAPPDATA%\gta6master\menu.ini`.
+- **Automation** page: auto-heal, never wanted, auto-repair and keep-clean for the current vehicle, and freeze clock. They run on the game script thread about once per second and keep working while the menu is hidden. They reuse Natives already used by the existing buttons.
+- **Teleport forward** (1–200 m along the current heading) and **Return to previous position** (the position before the last trainer teleport) on Map and Dashboard.
+- Vehicle spawner uses a searchable list (double-click to spawn); cash has $100k/$1M/$10M presets; Logs has a filter and highlights failures.
+
+- **Give all weapons** (Weapons page and Dashboard) requests every weapon in the catalogue that the current build reports as valid, one at a time. Each is confirmed with `HAS_PED_GOT_WEAPON`, equipped with `SET_CURRENT_PED_WEAPON` (`0xAB6883F352096D4D`) and then filled with the existing current-weapon ammo refill, so the whole set is available in the weapon wheel. Sports items and equipment are optional. Progress is shown and the run can be stopped.
+- **Vehicle ownership**: spawned vehicles can be marked as yours automatically (option on by default), and **Make current vehicle mine** does the same for the vehicle you are in. It clears the stolen flag (`0x200DA36593CD037E`, false) and sets the player-owned flag (`0x12C6863A44A5C057`, true), the same Natives as `examples/vehicle_flags.lua`. It does not register the vehicle in a garage.
+- **Tracker removal** was reworked: it now runs as its own job after spawn detection (so it no longer keeps the spawn request open) and is also available for the current vehicle. The tracker part is read with the engine part accessor already used by the nitro feature; the unnamed Native `0x5F92584040AFFA8B` is only a fallback and any mismatch between both reads is logged. Every removal attempt is followed by a delayed readback, including the last one.
+
+These additions compile but have not yet been verified in-game.
+
+
 User feedback (2026-11-30): health and vehicle spawning work, and the user reports no issues with the current features. References below to pending in-game verification describe the earlier static-analysis stage. No additional tests were run.
 
 - **Session** displays the game process ID and log file path.

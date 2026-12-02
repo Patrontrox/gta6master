@@ -58,6 +58,7 @@ constexpr std::uint64_t kGetStaminaRecharge = 0x09CB540F1897814D;
 constexpr std::uint64_t kSetStaminaDepletion = 0x7A276DB410A5C2DD;
 constexpr std::uint64_t kSetStaminaRecharge = 0xC5754B5BCBA36066;
 constexpr std::uint64_t kSetInfiniteAmmo = 0x494358BE0455E1F9;
+constexpr std::uint64_t kSetCurrentPedWeapon = 0xAB6883F352096D4D; // analysis/weapon-acquisition-scarlett.md
 
 // Scarlett RVAs from the supplied SetCash implementation.
 constexpr std::uintptr_t kGetLocalPlayerInventory = 0x02EDE700;
@@ -119,6 +120,11 @@ struct PlayerModifiers {
 
 PlayerModifiers g_modifiers;
 
+std::atomic<bool> g_automation[static_cast<std::size_t>(Automation::Count)]{};
+ULONGLONG g_next_automation{};
+std::mutex g_previous_mutex;
+std::optional<saved_locations::Location> g_previous_position;
+
 struct WeaponAcquisition {
     native_invoker::Ped ped;
     std::uint32_t weapon;
@@ -127,6 +133,18 @@ struct WeaponAcquisition {
 
 std::optional<WeaponAcquisition> g_weapon_acquisition;
 std::atomic<bool> g_weapon_acquisition_pending{};
+
+struct Loadout {
+    enum class Phase { Next, WaitOwned, WaitEquip } phase{Phase::Next};
+    native_invoker::Ped ped{};
+    std::vector<std::uint32_t> weapons;
+    std::size_t index{};
+    ULONGLONG deadline{};
+};
+std::optional<Loadout> g_loadout;          // Script thread only.
+std::atomic<bool> g_loadout_active{};
+std::atomic<bool> g_loadout_cancel{};
+std::atomic<std::size_t> g_loadout_processed{}, g_loadout_total{}, g_loadout_granted{}, g_loadout_skipped{};
 
 bool handlers_available(std::initializer_list<std::uint64_t> hashes) noexcept {
     return native_invoker::ready() && std::all_of(hashes.begin(), hashes.end(), [](auto hash) {
@@ -208,6 +226,79 @@ void tick_weapon_acquisition() {
     report_status(result);
     g_weapon_acquisition.reset();
     g_weapon_acquisition_pending.store(false, std::memory_order_release);
+}
+
+void finish_loadout(Text status) {
+    g_loadout.reset();
+    g_loadout_active.store(false, std::memory_order_release);
+    g_loadout_cancel.store(false, std::memory_order_release);
+    gta6master_log::write("Give all weapons finished: granted=" + std::to_string(g_loadout_granted.load()) +
+        ", skipped=" + std::to_string(g_loadout_skipped.load()) + ", total=" + std::to_string(g_loadout_total.load()));
+    report_status(status);
+}
+
+// Makes the weapon current so RefillAmmoInCurrentPedWeapon fills it.
+void equip_weapon(const Loadout& loadout, std::uint32_t weapon) {
+    if (native_invoker::find_handler(kSetCurrentPedWeapon))
+        native_invoker::invoke<void>(kSetCurrentPedWeapon, loadout.ped, weapon, true);
+}
+
+void tick_loadout() {
+    if (!g_loadout) return;
+    auto& loadout = *g_loadout;
+    const auto now = GetTickCount64();
+    if (g_loadout_cancel.load(std::memory_order_acquire)) { finish_loadout(Text::GiveAllWeaponsCancelled); return; }
+    const auto ped = native_invoker::invoke<native_invoker::Ped>(kGetPlayerPed, std::int32_t{0});
+    if (ped != loadout.ped || !native_invoker::invoke<bool>(kDoesEntityExist, ped)) {
+        finish_loadout(Text::WeaponAcquisitionPlayerChanged);
+        return;
+    }
+    const auto advance = [&](bool granted) {
+        (granted ? g_loadout_granted : g_loadout_skipped).fetch_add(1);
+        ++loadout.index;
+        g_loadout_processed.store(loadout.index);
+        loadout.phase = Loadout::Phase::Next;
+    };
+    switch (loadout.phase) {
+    case Loadout::Phase::Next: {
+        if (loadout.index >= loadout.weapons.size()) { finish_loadout(Text::GiveAllWeaponsDone); return; }
+        const auto weapon = loadout.weapons[loadout.index];
+        if (!native_invoker::invoke<bool>(kIsWeaponValid, weapon)) { advance(false); return; }
+        if (owns_weapon(ped, weapon)) {
+            equip_weapon(loadout, weapon);
+            loadout.phase = Loadout::Phase::WaitEquip;
+            loadout.deadline = now + 350;
+            return;
+        }
+        if (!submit_weapon_acquisition(ped, weapon)) {
+            gta6master_log::write("Give all weapons: request rejected for weapon " + std::to_string(weapon));
+            advance(false);
+            return;
+        }
+        loadout.phase = Loadout::Phase::WaitOwned;
+        loadout.deadline = now + 4000;
+        return;
+    }
+    case Loadout::Phase::WaitOwned: {
+        const auto weapon = loadout.weapons[loadout.index];
+        if (owns_weapon(ped, weapon)) {
+            equip_weapon(loadout, weapon);
+            loadout.phase = Loadout::Phase::WaitEquip;
+            loadout.deadline = now + 350;
+        } else if (now >= loadout.deadline) {
+            gta6master_log::write("Give all weapons: weapon " + std::to_string(weapon) + " was not confirmed in time.");
+            advance(false);
+        }
+        return;
+    }
+    case Loadout::Phase::WaitEquip:
+        // Give the equip request time to become the current weapon, then fill it.
+        if (now < loadout.deadline) return;
+        if (native_invoker::find_handler(kRefillAmmoInCurrentPedWeapon))
+            native_invoker::invoke<bool>(kRefillAmmoInCurrentPedWeapon, ped);
+        advance(true);
+        return;
+    }
 }
 
 bool read_original_ammo(native_invoker::Ped ped, bool& enabled, std::optional<bool>& weapon_enabled) noexcept {
@@ -388,6 +479,48 @@ bool queue_vehicle_action(Text queued_status, std::function<Text(native_invoker:
     });
 }
 
+bool automation_on(Automation feature) noexcept {
+    return g_automation[static_cast<std::size_t>(feature)].load(std::memory_order_acquire);
+}
+
+void tick_automation() {
+    if (g_stopping) return;
+    bool any{};
+    for (const auto& flag : g_automation) any |= flag.load(std::memory_order_acquire);
+    if (!any) return;
+    const auto now = GetTickCount64();
+    if (now < g_next_automation) return;
+    g_next_automation = now + 1000;
+    const auto ped = native_invoker::invoke<native_invoker::Ped>(kGetPlayerPed, std::int32_t{0});
+    if (!ped.IsValid() || !native_invoker::invoke<bool>(kDoesEntityExist, ped)) return;
+    if (automation_on(Automation::AutoHeal)) {
+        const auto maximum = native_invoker::invoke<std::int32_t>(kGetPedMaxHealth, ped);
+        const auto current = native_invoker::invoke<std::int32_t>(kGetEntityHealth, ped);
+        // Skip dead players (health 0) so the game's death flow is never interrupted.
+        if (maximum > 0 && current > 0 && current < maximum)
+            native_invoker::invoke<void>(kSetEntityHealth, ped, maximum, native_invoker::Entity{}, false, std::int32_t{0});
+    }
+    if (automation_on(Automation::NeverWanted))
+        native_invoker::invoke<void>(kSetPlayerWantedLevel, ped, std::int32_t{0});
+    if (automation_on(Automation::AutoRepair) || automation_on(Automation::AutoClean)) {
+        const auto vehicle = native_invoker::invoke<native_invoker::Entity>(kGetVehiclePedIsIn, ped, false);
+        if (vehicle.IsValid()) {
+            if (automation_on(Automation::AutoRepair)) native_invoker::invoke<void>(kSetVehicleFixed, vehicle);
+            if (automation_on(Automation::AutoClean)) native_invoker::invoke<void>(kSetVehicleDirtLevel, vehicle, 0.0f);
+        }
+    }
+}
+
+// Script thread only: records the entity position before a trainer teleport.
+void remember_position(native_invoker::Entity entity) {
+    const auto position = native_invoker::invoke<NativeVector3>(kGetEntityCoords, entity, true);
+    const auto heading = native_invoker::invoke<float>(kGetEntityHeading, entity);
+    if (!std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z) ||
+        !std::isfinite(heading)) return;
+    std::lock_guard lock(g_previous_mutex);
+    g_previous_position = saved_locations::Location{"previous", position.x, position.y, position.z, heading};
+}
+
 } // namespace
 
 bool queue_action(Text queued_status, std::function<Text()> action) {
@@ -434,6 +567,9 @@ void tick() {
     player_progress::tick();
     trainer_features::tick();
     tick_weapon_acquisition();
+    tick_loadout();
+    tick_automation();
+    world_features::tick();
     if (g_stopping || (!g_modifiers.depletion && !g_infinite_ammo_enabled.load() &&
         !g_modifiers.original_depletion && !g_modifiers.ammo_applied)) return;
     const auto ped = native_invoker::invoke<native_invoker::Ped>(kGetPlayerPed, std::int32_t{0});
@@ -472,8 +608,11 @@ bool shutdown() {
         trainer_features::restore();
         player_progress::shutdown();
         g_weapon_acquisition.reset();
+        g_loadout.reset();
+        g_loadout_active.store(false);
         g_weapon_acquisition_pending.store(false, std::memory_order_release);
         restore_player_modifiers();
+        world_features::set_clock_freeze(false, 0, 0);
         world_features::restore_temporary_settings();
         g_cleanup_complete.store(true, std::memory_order_release);
     })) return false;
@@ -543,6 +682,7 @@ bool teleport_to_location(saved_locations::Location location) {
             !std::isfinite(location.heading)) return Text::ActionFailed;
         const auto vehicle = native_invoker::invoke<native_invoker::Entity>(kGetVehiclePedIsIn, ped, false);
         const auto entity = vehicle.IsValid() ? vehicle : ped;
+        remember_position(entity);
         return trainer_features::begin_teleport(ped, entity,
             {location.x, location.y, location.z}, location.heading, false);
     });
@@ -707,7 +847,7 @@ bool weapon_acquisition_pending() noexcept {
 bool acquire_weapon(std::uint32_t weapon) {
     if (!weapon || !weapon_acquisition_available() || weapon_acquisition_pending()) return false;
     return queue_player_action("Acquire weapon", Text::ActionQueued, [weapon](native_invoker::Ped ped) {
-        if (g_weapon_acquisition) return Text::WeaponAcquisitionWaiting;
+        if (g_weapon_acquisition || g_loadout) return Text::WeaponAcquisitionWaiting;
         if (g_stopping || !native_invoker::invoke<bool>(kDoesEntityExist, ped)) return Text::LocalPlayerNotReady;
         if (!native_invoker::invoke<bool>(kIsWeaponValid, weapon)) return Text::WeaponUnavailable;
         if (owns_weapon(ped, weapon)) return Text::WeaponAlreadyOwned;
@@ -880,6 +1020,7 @@ bool teleport_to_waypoint() {
             (waypoint.x == 0 && waypoint.y == 0)) return Text::WaypointInvalid;
         const auto vehicle = native_invoker::invoke<native_invoker::Entity>(kGetVehiclePedIsIn, ped, false);
         const auto entity = vehicle.IsValid() ? vehicle : ped;
+        remember_position(entity);
         return trainer_features::begin_teleport(ped, entity, {waypoint.x, waypoint.y, waypoint.z},
             native_invoker::invoke<float>(kGetEntityHeading, entity), true);
     });
@@ -936,6 +1077,114 @@ i18n::Text status() noexcept {
 void report_status(Text value) {
     g_status.store(value, std::memory_order_release);
     gta6master_log::write(i18n::utf8(i18n::Language::English, value));
+}
+
+} // namespace game_features
+
+namespace game_features {
+
+bool automation_available(Automation feature) noexcept {
+    switch (feature) {
+    case Automation::AutoHeal:
+        return handlers_available({kGetPlayerPed, kDoesEntityExist, kGetEntityHealth, kGetPedMaxHealth, kSetEntityHealth});
+    case Automation::AutoRepair:
+        return handlers_available({kGetPlayerPed, kDoesEntityExist, kGetVehiclePedIsIn, kSetVehicleFixed});
+    case Automation::NeverWanted:
+        return handlers_available({kGetPlayerPed, kDoesEntityExist, kSetPlayerWantedLevel});
+    case Automation::AutoClean:
+        return handlers_available({kGetPlayerPed, kDoesEntityExist, kGetVehiclePedIsIn, kSetVehicleDirtLevel});
+    default:
+        return false;
+    }
+}
+
+bool automation_enabled(Automation feature) noexcept {
+    return feature < Automation::Count && automation_on(feature);
+}
+
+void set_automation(Automation feature, bool enabled) noexcept {
+    if (feature >= Automation::Count) return;
+    g_automation[static_cast<std::size_t>(feature)].store(enabled, std::memory_order_release);
+    gta6master_log::write(std::string("Automation ") + std::to_string(static_cast<int>(feature)) +
+        (enabled ? " enabled." : " disabled."));
+}
+
+bool teleport_forward(float distance) {
+    if (!location_controls_available() || !std::isfinite(distance)) return false;
+    distance = (std::clamp)(distance, 1.0f, 500.0f);
+    return queue_player_action("Teleport forward", Text::ActionQueued, [distance](auto ped) {
+        const auto vehicle = native_invoker::invoke<native_invoker::Entity>(kGetVehiclePedIsIn, ped, false);
+        const auto entity = vehicle.IsValid() ? vehicle : ped;
+        const auto position = native_invoker::invoke<NativeVector3>(kGetEntityCoords, entity, true);
+        const auto heading = native_invoker::invoke<float>(kGetEntityHeading, entity);
+        if (!std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z) ||
+            !std::isfinite(heading)) return Text::ActionFailed;
+        remember_position(entity);
+        // RAGE heading: 0 faces +Y, increasing counter-clockwise.
+        const float radians = heading * 3.14159265f / 180.0f;
+        const trainer_features::Vector3 target{position.x - std::sin(radians) * distance,
+            position.y + std::cos(radians) * distance, position.z + 0.5f};
+        return trainer_features::begin_teleport(ped, entity, target, heading, false);
+    });
+}
+
+bool previous_position_available() noexcept {
+    std::lock_guard lock(g_previous_mutex);
+    return g_previous_position.has_value() && location_controls_available();
+}
+
+bool teleport_to_previous_position() {
+    std::optional<saved_locations::Location> previous;
+    {
+        std::lock_guard lock(g_previous_mutex);
+        previous = g_previous_position;
+    }
+    if (!previous) return false;
+    return teleport_to_location(*previous);
+}
+
+} // namespace game_features
+
+namespace game_features {
+
+bool give_all_weapons_available() noexcept {
+    return weapon_acquisition_available();
+}
+
+bool give_all_weapons_busy() noexcept {
+    return g_loadout_active.load(std::memory_order_acquire);
+}
+
+LoadoutProgress give_all_weapons_progress() noexcept {
+    return {g_loadout_processed.load(), g_loadout_total.load(), g_loadout_granted.load(), g_loadout_skipped.load()};
+}
+
+bool give_all_weapons(std::vector<std::uint32_t> weapons) {
+    if (!give_all_weapons_available() || weapons.empty()) return false;
+    if (give_all_weapons_busy() || weapon_acquisition_pending()) {
+        g_status.store(Text::WeaponAcquisitionWaiting);
+        return false;
+    }
+    g_loadout_active.store(true, std::memory_order_release);
+    g_loadout_cancel.store(false);
+    g_loadout_processed.store(0);
+    g_loadout_granted.store(0);
+    g_loadout_skipped.store(0);
+    g_loadout_total.store(weapons.size());
+    const bool queued = queue_player_action("Give all weapons", Text::GiveAllWeaponsRunning,
+        [weapons = std::move(weapons)](native_invoker::Ped ped) mutable {
+            if (g_stopping) return Text::LocalPlayerNotReady;
+            g_loadout = Loadout{Loadout::Phase::Next, ped, std::move(weapons)};
+            return Text::GiveAllWeaponsRunning;
+        });
+    if (!queued) g_loadout_active.store(false, std::memory_order_release);
+    return queued;
+}
+
+bool cancel_give_all_weapons() {
+    if (!give_all_weapons_busy()) return false;
+    g_loadout_cancel.store(true, std::memory_order_release);
+    return true;
 }
 
 } // namespace game_features

@@ -14,8 +14,13 @@ std::size_t preset_category(std::size_t index) noexcept;
 bool preset_matches(std::size_t index, std::string_view search) noexcept;
 std::size_t category_count() noexcept;
 i18n::Text category_name(std::size_t category) noexcept;
-bool spawn(std::size_t preset, float distance, bool tuner = false, bool remove_tracker = true);
+bool spawn(std::size_t preset, float distance, bool tuner = false, bool remove_tracker = true, bool make_owned = true);
 const char* tracker_status(i18n::Language language) noexcept;
+// Current vehicle helpers. Both run on the game script thread.
+bool tracker_tools_available() noexcept;
+bool remove_current_tracker();
+bool ownership_available() noexcept;
+bool make_current_vehicle_owned();
 bool cancel();
 void tick(); // Script thread only.
 void shutdown(); // Script thread only; submitted requests remain owned by the game.

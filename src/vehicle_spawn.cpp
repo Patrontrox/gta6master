@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -28,6 +29,10 @@ constexpr std::uint64_t model_release = 0xD742B065B5269106, collision_request = 
 constexpr std::uint64_t get_mod_item = 0x5F92584040AFFA8B;
 constexpr std::uint64_t remove_mod_item = 0xBAF45734DD937C4E;
 constexpr std::uint32_t tracker_slot = 0x8C570222;
+// Vehicle flags also used by examples/vehicle_flags.lua: stolen flag and "has been owned by player".
+constexpr std::uint64_t set_stolen = 0x200DA36593CD037E, set_owned_by_player = 0x12C6863A44A5C057;
+constexpr int tracker_max_attempts = 5;
+constexpr ULONGLONG tracker_readback_delay = 250;
 struct Preset {
     std::uint64_t model;
     const char* internal_name;
@@ -98,8 +103,7 @@ struct Work {
     std::uint32_t request_id{};
     bool tuner{};
     bool remove_tracker{};
-    std::uint8_t tracker_remove_attempts{};
-    ULONGLONG tracker_next_attempt{};
+    bool make_owned{};
     Pool pool{};
     std::vector<std::uint32_t> before;
 } work;
@@ -109,6 +113,88 @@ enum class TrackerResult : std::uint8_t {
 };
 std::atomic<TrackerResult> last_tracker{};
 bool stopping{};
+
+// Tracker removal runs independently of spawn detection so it also serves the current vehicle.
+struct TrackerJob {
+    Entity vehicle{};
+    bool remove{};
+    int attempts{};
+    ULONGLONG next{};
+    ULONGLONG deadline{};
+};
+std::optional<TrackerJob> tracker_job;
+std::atomic<bool> tracker_job_active{};
+
+// Reads the tracker category. Prefers the engine part accessor already used for nitro
+// (documented in analysis/ps5-feature-port.md); the unnamed Native 0x5F92584040AFFA8B is
+// only a fallback because its signature is not documented in the handler table.
+bool read_tracker(Entity vehicle, std::uint32_t& part) {
+    std::uint32_t accessor{};
+    const bool accessor_ok = trainer_features::read_vehicle_part(vehicle, tracker_slot, accessor);
+    const bool native_ok = find_handler(get_mod_item) != nullptr;
+    const auto native = native_ok ? invoke<std::uint32_t>(get_mod_item, vehicle, tracker_slot) : 0u;
+    if (accessor_ok && native_ok && accessor != native)
+        gta6master_log::write("Tracker readback mismatch: accessor=" + std::to_string(accessor) +
+            ", native=" + std::to_string(native) + ". Using the accessor value.");
+    if (accessor_ok) { part = accessor; return true; }
+    if (native_ok) { part = native; return true; }
+    return false;
+}
+
+void start_tracker_job(Entity vehicle, bool remove) {
+    tracker_job = TrackerJob{vehicle, remove, 0, 0, GetTickCount64() + 5000};
+    tracker_job_active.store(true);
+    last_tracker.store(TrackerResult::NotChecked);
+}
+
+void finish_tracker_job(TrackerResult result) {
+    last_tracker.store(result);
+    tracker_job.reset();
+    tracker_job_active.store(false);
+    Text status{};
+    switch (result) {
+    case TrackerResult::Absent: status = Text::TrackerAbsent; break;
+    case TrackerResult::Detected: status = Text::TrackerDetected; break;
+    case TrackerResult::Removed: status = Text::TrackerRemoved; break;
+    case TrackerResult::RemovalFailed: status = Text::TrackerRemovalFailed; break;
+    case TrackerResult::Unavailable: status = Text::TrackerUnavailable; break;
+    default: return;
+    }
+    game_features::report_status(status);
+}
+
+void tracker_tick(ULONGLONG now) {
+    if (!tracker_job) return;
+    auto& job = *tracker_job;
+    if (!invoke<bool>(exists, job.vehicle)) { finish_tracker_job(TrackerResult::NotChecked); return; }
+    if (now < job.next) return;
+    std::uint32_t part{};
+    if (!read_tracker(job.vehicle, part)) { finish_tracker_job(TrackerResult::Unavailable); return; }
+    gta6master_log::write("Tracker slot readback item=" + std::to_string(part) +
+        ", attempts=" + std::to_string(job.attempts));
+    if (!part) { finish_tracker_job(job.attempts ? TrackerResult::Removed : TrackerResult::Absent); return; }
+    if (!job.remove) { finish_tracker_job(TrackerResult::Detected); return; }
+    if (!find_handler(remove_mod_item)) { finish_tracker_job(TrackerResult::Unavailable); return; }
+    // Each attempt is followed by a delayed readback, including the last one.
+    if (job.attempts >= tracker_max_attempts || now > job.deadline) {
+        finish_tracker_job(TrackerResult::RemovalFailed);
+        return;
+    }
+    invoke<void>(remove_mod_item, job.vehicle, part);
+    ++job.attempts;
+    job.next = now + tracker_readback_delay;
+    last_tracker.store(TrackerResult::Removing);
+    gta6master_log::write("Requested removal of tracker item=" + std::to_string(part) +
+        ", attempt=" + std::to_string(job.attempts));
+}
+
+bool make_owned(Entity vehicle) {
+    if (!find_handler(set_stolen) || !find_handler(set_owned_by_player)) return false;
+    invoke<void>(set_stolen, vehicle, false);
+    invoke<void>(set_owned_by_player, vehicle, true);
+    gta6master_log::write("Vehicle marked as player-owned and not stolen: GUID low=" + std::to_string(vehicle.Low));
+    return true;
+}
 
 template<class T> bool read(std::uintptr_t address, T& value) noexcept {
     return address && !process_memory::read(address, {reinterpret_cast<char*>(&value), sizeof(value)});
@@ -227,10 +313,10 @@ const char* tracker_status(i18n::Language language) noexcept {
     }
     return i18n::utf8(language, message);
 }
-bool spawn(std::size_t preset, float distance, bool tuner, bool remove_tracker) {
+bool spawn(std::size_t preset, float distance, bool tuner, bool remove_tracker, bool owned) {
     if (!available() || busy() || preset >= preset_count() || !std::isfinite(distance)) return false;
     distance = std::clamp(distance, 5.0f, 30.0f);
-    return game_features::queue_action(Text::ActionQueued, [preset, distance, tuner, remove_tracker] {
+    return game_features::queue_action(Text::ActionQueued, [preset, distance, tuner, remove_tracker, owned] {
         if (stopping || busy()) return Text::SpawnBusy;
         const auto ped = invoke<Ped>(get_player, 0);
         if (!ped.IsValid() || !invoke<bool>(exists, ped)) return Text::LocalPlayerNotReady;
@@ -254,6 +340,7 @@ bool spawn(std::size_t preset, float distance, bool tuner, bool remove_tracker) 
         work.started = GetTickCount64();
         work.tuner = tuner && std::string_view(preset_internal_name(preset)) == "vitello";
         work.remove_tracker = remove_tracker;
+        work.make_owned = owned;
         last_tracker.store(TrackerResult::None);
         active.store(true);
         invoke<void>(model_request, model);
@@ -262,8 +349,10 @@ bool spawn(std::size_t preset, float distance, bool tuner, bool remove_tracker) 
     });
 }
 void tick() {
-    if (stopping || !busy()) return;
+    if (stopping) return;
     const auto now = GetTickCount64();
+    tracker_tick(now);
+    if (!busy()) return;
     if (!(invoke<Ped>(get_player, 0) == work.ped) || !invoke<bool>(exists, work.ped)) {
         finish(work.submitted ? Text::SpawnStoppedAfterSubmit : Text::SpawnCancelled); return;
     }
@@ -306,32 +395,9 @@ void tick() {
         finish(Text::SpawnAmbiguous);
     }
     else if (match == 1) {
-        if (!find_handler(get_mod_item)) {
-            last_tracker.store(TrackerResult::Unavailable);
-        } else {
-            const auto part = invoke<std::uint32_t>(get_mod_item, result, tracker_slot);
-            gta6master_log::write("Spawn tracker slot item=" + std::to_string(part) +
-                ", request=" + std::to_string(work.request_id) + ", model=" + std::to_string(work.model));
-            if (!part) {
-                last_tracker.store(work.tracker_remove_attempts ? TrackerResult::Removed : TrackerResult::Absent);
-            } else if (!work.remove_tracker) {
-                last_tracker.store(TrackerResult::Detected);
-            } else if (!find_handler(remove_mod_item)) {
-                last_tracker.store(TrackerResult::Unavailable);
-            } else if (work.tracker_remove_attempts < 5 && now >= work.tracker_next_attempt) {
-                invoke<void>(remove_mod_item, result, part);
-                ++work.tracker_remove_attempts;
-                work.tracker_next_attempt = now + 150;
-                last_tracker.store(TrackerResult::Removing);
-                gta6master_log::write("Requested removal of tracker slot item=" + std::to_string(part) +
-                    ", attempt=" + std::to_string(work.tracker_remove_attempts));
-                return; // Read the slot back on a later script tick before reporting success.
-            } else if (work.tracker_remove_attempts < 5) {
-                return;
-            } else {
-                last_tracker.store(TrackerResult::RemovalFailed);
-            }
-        }
+        if (work.make_owned && !make_owned(result))
+            gta6master_log::write("Vehicle ownership flags are unavailable in this game build.");
+        start_tracker_job(result, work.remove_tracker);
         gta6master_log::write("New matching vehicle detected for request " + std::to_string(work.request_id) +
             ": GUID low=" + std::to_string(result.Low) + ", high=" + std::to_string(result.High));
         finish(Text::SpawnDetected);
@@ -341,7 +407,37 @@ bool cancel() {
     if (!ready() || !busy()) return false;
     return queue([] { if (busy()) finish(work.submitted ? Text::SpawnStoppedAfterSubmit : Text::SpawnCancelled); });
 }
+bool tracker_tools_available() noexcept {
+    return available() && (find_handler(get_mod_item) || executable(0x01244DC0)) && find_handler(remove_mod_item);
+}
+bool remove_current_tracker() {
+    if (!tracker_tools_available() || tracker_job_active.load()) return false;
+    return game_features::queue_action(Text::ActionQueued, [] {
+        const auto ped = invoke<Ped>(get_player, 0);
+        if (!ped.IsValid()) return Text::LocalPlayerNotReady;
+        const auto vehicle = invoke<Entity>(current_vehicle, ped, false);
+        if (!vehicle.IsValid()) return Text::VehicleRequired;
+        start_tracker_job(vehicle, true);
+        return Text::TrackerRemoving;
+    });
+}
+bool ownership_available() noexcept {
+    return ready() && find_handler(get_player) && find_handler(current_vehicle) &&
+        find_handler(set_stolen) && find_handler(set_owned_by_player);
+}
+bool make_current_vehicle_owned() {
+    if (!ownership_available()) return false;
+    return game_features::queue_action(Text::ActionQueued, [] {
+        const auto ped = invoke<Ped>(get_player, 0);
+        if (!ped.IsValid()) return Text::LocalPlayerNotReady;
+        const auto vehicle = invoke<Entity>(current_vehicle, ped, false);
+        if (!vehicle.IsValid()) return Text::VehicleRequired;
+        return make_owned(vehicle) ? Text::VehicleOwned : Text::ActionFailed;
+    });
+}
 void shutdown() {
+    tracker_job.reset();
+    tracker_job_active.store(false);
     stopping = true;
     if (busy()) finish(work.submitted ? Text::SpawnStoppedAfterSubmit : Text::SpawnCancelled);
 }

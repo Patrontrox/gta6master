@@ -115,6 +115,28 @@ std::optional<WorldState> state() {
     return g_state;
 }
 
+namespace {
+std::atomic<bool> g_clock_frozen{};
+std::atomic<int> g_frozen_clock{};
+ULONGLONG g_next_clock_freeze{};
+} // namespace
+
+void set_clock_freeze(bool enabled, int hour, int minute) noexcept {
+    g_frozen_clock.store(std::clamp(hour, 0, 23) * 60 + std::clamp(minute, 0, 59));
+    g_clock_frozen.store(enabled && clock_available());
+}
+
+bool clock_frozen() noexcept { return g_clock_frozen.load(); }
+
+void tick() {
+    if (!g_clock_frozen.load()) return;
+    const auto now = GetTickCount64();
+    if (now < g_next_clock_freeze) return;
+    g_next_clock_freeze = now + 500;
+    const int value = g_frozen_clock.load();
+    native_invoker::invoke<void>(kSetClock, value / 60, value % 60, 0, true);
+}
+
 bool set_clock(int hour, int minute) {
     if (!clock_available() || hour < 0 || hour > 23 || minute < 0 || minute > 59) return false;
     return game_features::queue_action(Text::ActionQueued, [hour, minute] {

@@ -26,5 +26,8 @@ bool teleport_busy() noexcept;
 i18n::Text begin_teleport(native_invoker::Ped ped, native_invoker::Entity entity,
     Vector3 position, float heading, bool ground);
 bool cancel_teleport();
+// Script thread only. Reads the part fitted to a vehicle part category via the
+// engine accessor also used by the nitro feature. Returns false if unreadable.
+bool read_vehicle_part(native_invoker::Entity vehicle, std::uint32_t category, std::uint32_t& part) noexcept;
 
 } // namespace trainer_features
