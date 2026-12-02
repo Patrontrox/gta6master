@@ -13,6 +13,7 @@
 #include <wrl/client.h>
 #include <algorithm>
 #include <cstdio>
+#include <cmath>
 #include <string>
 #include <vector>
 #include <thread>
@@ -349,14 +350,30 @@ private:
         ImGui::BeginDisabled(!game_features::waypoint_teleport_available());
         if (ImGui::Button(text(Text::TeleportToWaypoint))) game_features::teleport_to_waypoint();
         ImGui::EndDisabled();
+        ImGui::SeparatorText(text(Text::CoordinateTeleport));
+        ImGui::InputFloat3(text(Text::DestinationCoordinates), destination_coordinates_, "%.3f");
+        ImGui::InputFloat(text(Text::DestinationHeading), &destination_heading_, 1.0f, 10.0f, "%.2f");
+        ImGui::TextWrapped("%s", text(Text::CoordinateTeleportHelp));
+        const bool valid_destination = std::isfinite(destination_coordinates_[0]) &&
+            std::isfinite(destination_coordinates_[1]) && std::isfinite(destination_coordinates_[2]) &&
+            std::isfinite(destination_heading_);
+        ImGui::BeginDisabled(!valid_destination || !game_features::location_controls_available() ||
+            trainer_features::teleport_busy());
+        if (ImGui::Button(text(Text::TeleportCoordinates))) {
+            game_features::teleport_to_location({"", destination_coordinates_[0], destination_coordinates_[1],
+                destination_coordinates_[2], destination_heading_});
+        }
+        ImGui::EndDisabled();
         ImGui::SeparatorText(text(Text::SavedLocations));
         ImGui::InputText(text(Text::LocationName), location_name_, sizeof(location_name_));
         ImGui::BeginDisabled(!game_features::location_controls_available());
         if (ImGui::Button(text(Text::SaveCurrentLocation))) game_features::save_current_location(location_name_);
         ImGui::EndDisabled();
         if (location_file_error_) ImGui::TextWrapped("%s", text(Text::LocationFileFailed));
+        location_filter_.Draw(text(Text::LocationSearch));
         if (ImGui::BeginListBox("##locations", ImVec2(-1, 160 * dpi_scale_))) {
             for (const auto& location : locations_) {
+                if (!location_filter_.PassFilter(location.name.c_str())) continue;
                 if (ImGui::Selectable(location.name.c_str(), selected_location_ == location.name)) {
                     selected_location_ = location.name;
                 }
@@ -366,15 +383,47 @@ private:
         const auto selected = std::find_if(locations_.begin(), locations_.end(), [this](const auto& location) {
             return location.name == selected_location_;
         });
-        ImGui::BeginDisabled(selected == locations_.end() || !game_features::location_controls_available());
+        if (selected != locations_.end()) {
+            ImGui::Text("X %.3f  Y %.3f  Z %.3f", selected->x, selected->y, selected->z);
+            ImGui::Text(text(Text::SavedHeadingValue), selected->heading);
+            if (ImGui::Button(text(Text::EditDestination))) {
+                destination_coordinates_[0] = selected->x;
+                destination_coordinates_[1] = selected->y;
+                destination_coordinates_[2] = selected->z;
+                destination_heading_ = selected->heading;
+            }
+            ImGui::SameLine();
+            if (ImGui::Button(text(Text::CopyCoordinates))) {
+                char coordinates[192];
+                std::snprintf(coordinates, sizeof(coordinates), "%.9g %.9g %.9g %.9g",
+                    selected->x, selected->y, selected->z, selected->heading);
+                ImGui::SetClipboardText(coordinates);
+            }
+        }
+        ImGui::BeginDisabled(selected == locations_.end() || !game_features::location_controls_available() ||
+            trainer_features::teleport_busy());
         if (ImGui::Button(text(Text::TeleportSavedLocation)) && selected != locations_.end()) {
             game_features::teleport_to_location(*selected);
         }
         ImGui::EndDisabled();
         ImGui::SameLine();
         ImGui::BeginDisabled(selected == locations_.end());
-        if (ImGui::Button(text(Text::DeleteSavedLocation))) game_features::remove_saved_location(selected_location_);
+        if (ImGui::Button(text(Text::DeleteSavedLocation))) {
+            pending_location_delete_ = selected_location_;
+            ImGui::OpenPopup(text(Text::ConfirmLocationDelete));
+        }
         ImGui::EndDisabled();
+        if (ImGui::BeginPopupModal(text(Text::ConfirmLocationDelete), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+            ImGui::TextUnformatted(pending_location_delete_.c_str());
+            if (ImGui::Button(text(Text::DeleteSavedLocation))) {
+                game_features::remove_saved_location(pending_location_delete_);
+                next_location_load_ = 0;
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button(text(Text::KeepLocation))) ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+        }
     }
 
     void draw_world() {
@@ -744,6 +793,10 @@ private:
     std::vector<saved_locations::Location> locations_;
     std::string selected_location_;
     char location_name_[128]{};
+    ImGuiTextFilter location_filter_;
+    float destination_coordinates_[3]{};
+    float destination_heading_{};
+    std::string pending_location_delete_;
     bool location_file_error_{};
     int clock_hour_{12};
     int clock_minute_{};
