@@ -423,7 +423,8 @@ std::optional<CloneJob> g_clone;
 Entity g_original;    // The player's own ped while playing as another.
 Entity g_current;     // The ped made for the current character.
 std::optional<std::vector<Item>> g_before_strip;
-std::map<std::uint64_t, std::vector<Item>> g_first_outfit;   // What each character wore before the trainer changed it.
+std::map<std::uint64_t, std::vector<Item>> g_first_outfit;
+std::map<std::uint64_t, std::vector<Item>> g_base;   // Head, body and hair alone, as left by "take everything off".   // What each character wore before the trainer changed it.
 std::map<std::uint64_t, std::vector<Item>> g_remembered;   // Outfit per model.
 std::vector<std::vector<Item>> g_slots(kOutfitSlots);
 bool g_loaded_file{};
@@ -474,6 +475,10 @@ void save_file() {
     }
     for (int slot = 0; slot < kOutfitSlots; ++slot)
         if (!g_slots[slot].empty()) out << "slot " << slot << '=' << items_text(g_slots[slot]) << '\n';
+    for (const auto& [model, items] : g_base) {
+        std::snprintf(key, sizeof(key), "base %016llX=", static_cast<unsigned long long>(model));
+        out << key << items_text(items) << '\n';
+    }
     for (const auto& [model, items] : g_first_outfit) {
         std::snprintf(key, sizeof(key), "first %016llX=", static_cast<unsigned long long>(model));
         out << key << items_text(items) << '\n';
@@ -492,6 +497,7 @@ void load_file() {
         const auto items = parse_items(line.substr(equals + 1));
         try {
             if (key.rfind("model ", 0) == 0) g_remembered[std::stoull(key.substr(6), nullptr, 16)] = items;
+            else if (key.rfind("base ", 0) == 0) g_base[std::stoull(key.substr(5), nullptr, 16)] = items;
             else if (key.rfind("first ", 0) == 0) g_first_outfit[std::stoull(key.substr(6), nullptr, 16)] = items;
             else if (key.rfind("slot ", 0) == 0) {
                 const int slot = std::stoi(key.substr(5));
@@ -531,13 +537,25 @@ void learn(Ped ped) {
     gta6master_log::write("Character: outfit remembered for model " + std::to_string(model) + ".");
 }
 
-bool start_dress(Ped ped, const std::vector<Item>& items) {
+bool is_preset_piece(std::uint32_t hash);
+
+bool start_dress(Ped ped, const std::vector<Item>& items, bool log = false) {
     if (items.empty() || g_dress) return false;
     const auto handle = outfit_new();
     if (!handle) return false;
-    for (const auto& item : items)
-        if (!invoke<bool>(kOutfitAddItem, *handle, item.hash | (std::uint64_t{item.variant} << 32)) && item.variant)
-            invoke<bool>(kOutfitAddItem, *handle, std::uint64_t{item.hash});
+    for (const auto& item : items) {
+        bool added = invoke<bool>(kOutfitAddItem, *handle, item.hash | (std::uint64_t{item.variant} << 32));
+        bool plain = false;
+        if (!added && item.variant) added = plain = invoke<bool>(kOutfitAddItem, *handle, std::uint64_t{item.hash});
+        if (log) {
+            const auto type = item_type(item.hash);
+            char line[160];
+            std::snprintf(line, sizeof(line), "Outfit: item 0x%08X variant 0x%08X type %s0x%08X -> %s", item.hash,
+                item.variant, type ? "" : "(none) ", type ? *type : 0u,
+                added ? (plain ? "added without variant" : "added") : "REFUSED");
+            gta6master_log::write(line);
+        }
+    }
     if (!outfit_request(*handle)) {
         outfit_release(*handle);
         return false;
@@ -645,7 +663,7 @@ void step_strip() {
         std::vector<std::uint32_t> still;
         if (items)
             for (const auto& item : *items) {
-                if (is_clothing(item.hash)) still.push_back(item.hash);
+                if (is_clothing(item.hash) || is_preset_piece(item.hash)) still.push_back(item.hash);
                 else base.push_back(item);
             }
         if (!still.empty() && g_strip->pass < 2) {
@@ -655,6 +673,10 @@ void step_strip() {
             return;
         }
         g_strip.reset();
+        if (!base.empty()) {
+            g_base[model_of(entity_of(ped))] = base;
+            save_file();
+        }
         if (!still.empty() && !base.empty() && start_dress(ped, base)) return;
         game_features::report_status(Text::ClothesOff);
         return;
@@ -844,7 +866,8 @@ bool take_off_all_clothes() {
         remember_first(ped);
         if (!g_before_strip) g_before_strip = items;
         StripJob job;
-        for (const auto& item : *items) if (is_clothing(item.hash)) job.left.push_back(item.hash);
+        for (const auto& item : *items)
+            if (is_clothing(item.hash) || is_preset_piece(item.hash)) job.left.push_back(item.hash);
         if (job.left.empty()) return Text::NoClothesToTakeOff;
         g_strip = std::move(job);
         return Text::ClothesComingOff;
@@ -939,6 +962,13 @@ static const std::vector<Preset>& presets() {
     return list;
 }
 
+namespace {
+bool is_preset_piece(std::uint32_t hash) {
+    for (const auto& preset : presets()) for (const auto& piece : preset.pieces) if (piece.hash == hash) return true;
+    return false;
+}
+} // namespace
+
 std::vector<std::string> lucia_outfit_names() {
     std::vector<std::string> names;
     for (const auto& preset : presets()) names.emplace_back(preset.name);
@@ -955,11 +985,23 @@ bool wear_lucia_outfit(int index) {
         remember_first(ped);
         const auto items = worn_items(ped);
         if (!items) return Text::OutfitFailed;
-        // Her own head, body and hair, then the outfit's garments.
+        if (g_dress) return Text::OutfitBusy;
+        // Her own head, body and hair (as "take everything off" left them, when known), then the outfit's garments.
         std::vector<Item> next;
-        for (const auto& item : *items) if (!is_clothing(item.hash)) next.push_back(item);
+        if (const auto base = g_base.find(model); base != g_base.end()) {
+            next = base->second;
+        } else {
+            // Garments of any preset count as clothing even when the item registry doesn't know them,
+            // or the last outfit's pieces would stay on under the new one.
+            std::set<std::uint32_t> preset_pieces;
+            for (const auto& preset : presets()) for (const auto& piece : preset.pieces) preset_pieces.insert(piece.hash);
+            for (const auto& item : *items)
+                if (!is_clothing(item.hash) && !preset_pieces.count(item.hash)) next.push_back(item);
+        }
         for (const auto& piece : presets()[index].pieces) next.push_back(piece);
-        return start_dress(ped, next) ? Text::OutfitApplying : Text::OutfitFailed;
+        gta6master_log::write(std::string("Outfit: ") + presets()[index].name + ", " + std::to_string(next.size()) +
+            " items" + (g_base.count(model) ? " on the saved base." : " on the current non-clothing items."));
+        return start_dress(ped, next, true) ? Text::OutfitApplying : Text::OutfitFailed;
     });
 }
 
