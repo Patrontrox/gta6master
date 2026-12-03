@@ -58,6 +58,9 @@ bool wear_item(std::uint32_t hash);
 std::vector<std::string> lucia_outfit_names();
 bool wear_lucia_outfit(int index);
 
+// The game's own text for an item (clothing, vehicle part...), or empty. Game script thread only.
+std::string game_item_name(std::uint32_t hash);
+
 State state();
 
 void tick();      // Game script thread only.

@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <cstdio>
 #include <cstring>
 #include <iterator>
 #include <mutex>
@@ -62,6 +63,7 @@ bool read(std::uintptr_t at, T& out) {
 struct Account {
     std::uint64_t total{};
     std::uintptr_t main{};   // Address of the main part's amount, 0 unless exactly one.
+    std::uintptr_t other{};  // Address of the last other part's amount.
     int parts{};
 };
 
@@ -133,11 +135,19 @@ std::optional<Account> find_account(std::uintptr_t base) {
             if (part_name == kBankMainPart) {
                 account.main = static_cast<std::uintptr_t>(item) + 0x18;
                 ++mains;
+            } else {
+                account.other = static_cast<std::uintptr_t>(item) + 0x18;
             }
+            char line[128];
+            std::snprintf(line, sizeof(line), "Bank: part 0x%08X holds %llu.", part_name,
+                static_cast<unsigned long long>(amount));
+            gta6master_log::write(line);
         }
     }
     if (!account.parts) return std::nullopt;
     if (mains != 1) account.main = 0;
+    // Seen in game: an account whose only part is not the main part FRO knew. A single part is the account.
+    if (!account.main && account.parts == 1) account.main = account.other;
     return account;
 }
 
@@ -185,7 +195,11 @@ Text do_fill(std::uintptr_t base, std::uint64_t limit) {
     store_balance(account->total);
     if (account->total >= limit) return Text::BankAlreadyFull;
     std::uint64_t before{};
-    if (!account->main || !read(account->main, before)) return Text::BankNotFound;
+    if (!account->main || !read(account->main, before)) {
+        gta6master_log::write("Bank: found " + std::to_string(account->parts) +
+            " parts but no single part to write to.");
+        return Text::BankNotFound;
+    }
     const auto target = before + (limit - account->total);
     if (target > 0xFFFFFFFFull) return Text::BankFailed;
     // The amount is a 32-bit field (FRO writes 32 bits); the upper half is left alone.

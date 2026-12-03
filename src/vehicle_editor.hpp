@@ -5,6 +5,7 @@
 // (github.com/zzeerrzz/vice-runtime, GPL-3.0). Neither is confirmed in game yet.
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace vehicle_editor {
@@ -13,6 +14,7 @@ struct Part {
     std::uint32_t hash{};
     std::uint32_t slot{};
     bool installed{};
+    std::string name;   // The game's text for the part, when it has one.
 };
 
 struct Snapshot {

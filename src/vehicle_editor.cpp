@@ -1,5 +1,6 @@
 #include "vehicle_editor.hpp"
 
+#include "character_features.hpp"
 #include "game_features.hpp"
 #include "i18n.hpp"
 #include "logger.hpp"
@@ -46,7 +47,8 @@ Text read_now() {
     if (next.has_vehicle) {
         std::vector<trainer_features::VehicleItem> items;
         if (trainer_features::list_vehicle_items(vehicle, items, next.installed_known)) {
-            for (const auto& item : items) next.parts.push_back({item.hash, item.slot, item.installed});
+            for (const auto& item : items)
+                next.parts.push_back({item.hash, item.slot, item.installed, character_features::game_item_name(item.hash)});
             result = next.parts.empty() ? Text::EditorNoParts : Text::EditorRead;
         } else {
             result = Text::EditorUnreadable;

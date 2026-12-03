@@ -919,7 +919,7 @@ private:
         end_card();
         if (begin_card(text(Text::BankSection))) {
             hint(text(Text::BankHelp));
-            const char* levels[]{"$15,000", "$100,000", "$500,000", "$2,000,000"};
+            const char* levels[]{"$5,000", "$15,000", "$100,000", "$500,000", "$2,000,000"};
             ImGui::SetNextItemWidth(220.0f * dpi_scale_);
             ImGui::Combo(text(Text::BankLevel), &bank_level_, levels, IM_ARRAYSIZE(levels));
             ImGui::BeginDisabled(!bank_account::available());
@@ -1167,8 +1167,15 @@ private:
                     if (open) ImGui::TreePop();
                     open_slot = part.slot;
                     number = 0;
-                    char title[48]{};
+                    char title[192]{};
                     sprintf_s(title, text(Text::EditorSlot), part.slot);
+                    // The slot has no name in the game: show the first named part in it as a hint.
+                    for (const auto& other : parts.parts)
+                        if (other.slot == part.slot && !other.name.empty()) {
+                            const auto used = std::strlen(title);
+                            sprintf_s(title + used, sizeof(title) - used, "  (%s...)", other.name.c_str());
+                            break;
+                        }
                     ImGui::PushID(static_cast<int>(part.slot));
                     open = ImGui::TreeNode(title);
                     ImGui::PopID();
@@ -1176,9 +1183,13 @@ private:
                 ++number;
                 if (!open) continue;
                 ImGui::PushID(static_cast<int>(part.hash));
-                char label[96]{};
-                sprintf_s(label, "#%d  0x%08X%s%s", number, part.hash, part.installed ? "  - " : "",
-                    part.installed ? text(Text::EditorInstalled) : "");
+                char label[256]{};
+                if (!part.name.empty())
+                    sprintf_s(label, "#%d  %s%s%s", number, part.name.c_str(), part.installed ? "  - " : "",
+                        part.installed ? text(Text::EditorInstalled) : "");
+                else
+                    sprintf_s(label, "#%d  0x%08X%s%s", number, part.hash, part.installed ? "  - " : "",
+                        part.installed ? text(Text::EditorInstalled) : "");
                 ImGui::TextUnformatted(label);
                 ImGui::SameLine();
                 if (ImGui::SmallButton("+")) vehicle_editor::set_part(part.hash, true);

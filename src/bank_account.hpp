@@ -10,7 +10,7 @@
 namespace bank_account {
 
 // The account's limit at each BuckMe level, lowest first. Above it the game refuses to pay from the account.
-inline constexpr std::uint64_t kLimits[]{15000, 100000, 500000, 2000000};
+inline constexpr std::uint64_t kLimits[]{5000, 15000, 100000, 500000, 2000000};
 
 bool available() noexcept;
 bool refresh();                 // Reads the balance on the game thread.

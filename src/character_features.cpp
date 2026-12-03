@@ -900,6 +900,14 @@ bool wear_lucia_outfit(int index) {
     });
 }
 
+std::string game_item_name(std::uint32_t hash) {
+    if (!sites_ok()) return {};
+    std::uint32_t label = hash;
+    const char* text = name_label(hash, label) ? text_of(label) : nullptr;
+    if (!text || !readable(reinterpret_cast<std::uintptr_t>(text), 1) || !*text) return {};
+    return item_name(hash);
+}
+
 bool wear_item(std::uint32_t hash) {
     return queue([hash] {
         const auto ped = player();
