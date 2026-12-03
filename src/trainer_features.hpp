@@ -4,6 +4,7 @@
 #include "native_invoker.hpp"
 #include <cstdint>
 #include <filesystem>
+#include <vector>
 
 namespace trainer_features {
 
@@ -32,5 +33,16 @@ bool cancel_teleport();
 // Script thread only. Writes raw part data of the vehicle and the part catalogue for analysis.
 bool dump_vehicle_parts(native_invoker::Entity vehicle, const std::filesystem::path& path) noexcept;
 bool read_vehicle_part(native_invoker::Entity vehicle, std::uint32_t category, std::uint32_t& part) noexcept;
+
+// Script thread only. The custom items (parts) this vehicle allows, read from its appearance
+// component. Layout from Kaxus Menu / vice-runtime (github.com/zzeerrzz/vice-runtime, GPL-3.0):
+// allowed definitions at +0x304/+0x308 (usable +0x19, part hash +0x20, slot +0x28), installed
+// hashes at +0x290 (count +0x0C, list +0x10). Returns false when the component is unreadable.
+struct VehicleItem {
+    std::uint32_t hash{};
+    std::uint32_t slot{};
+    bool installed{};
+};
+bool list_vehicle_items(native_invoker::Entity vehicle, std::vector<VehicleItem>& items, bool& installed_known) noexcept;
 
 } // namespace trainer_features

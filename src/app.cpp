@@ -9,6 +9,7 @@
 #include "player_progress.hpp"
 #include "vehicle_spawn.hpp"
 #include "bank_account.hpp"
+#include "vehicle_editor.hpp"
 #include "extra_features.hpp"
 
 #include <d3d11.h>
@@ -1046,6 +1047,49 @@ private:
                 extra_features::set_engine_power(engine_power_);
         }
         end_card();
+        if (begin_card(text(Text::EditorSection))) {
+            hint(text(Text::EditorHelp));
+            ImGui::BeginDisabled(!vehicle_editor::available());
+            if (ImGui::Button(text(Text::EditorReadParts))) vehicle_editor::refresh();
+            ImGui::SetNextItemWidth(260 * dpi_scale_);
+            ImGui::ColorEdit3(text(Text::EditorPaint), paint_colour_);
+            ImGui::SameLine();
+            if (ImGui::Button(text(Text::EditorApplyPaint))) {
+                const auto channel = [](float v) { return static_cast<std::uint8_t>(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f); };
+                vehicle_editor::paint(channel(paint_colour_[0]), channel(paint_colour_[1]), channel(paint_colour_[2]));
+            }
+            const auto parts = vehicle_editor::snapshot();
+            std::uint32_t open_slot = 0xFFFFFFFF;
+            bool open = false;
+            int number = 0;
+            for (const auto& part : parts.parts) {
+                if (part.slot != open_slot) {
+                    if (open) ImGui::TreePop();
+                    open_slot = part.slot;
+                    number = 0;
+                    char title[48]{};
+                    sprintf_s(title, text(Text::EditorSlot), part.slot);
+                    ImGui::PushID(static_cast<int>(part.slot));
+                    open = ImGui::TreeNode(title);
+                    ImGui::PopID();
+                }
+                ++number;
+                if (!open) continue;
+                ImGui::PushID(static_cast<int>(part.hash));
+                char label[96]{};
+                sprintf_s(label, "#%d  0x%08X%s%s", number, part.hash, part.installed ? "  - " : "",
+                    part.installed ? text(Text::EditorInstalled) : "");
+                ImGui::TextUnformatted(label);
+                ImGui::SameLine();
+                if (ImGui::SmallButton("+")) vehicle_editor::set_part(part.hash, true);
+                ImGui::SameLine();
+                if (ImGui::SmallButton("-")) vehicle_editor::set_part(part.hash, false);
+                ImGui::PopID();
+            }
+            if (open) ImGui::TreePop();
+            ImGui::EndDisabled();
+        }
+        end_card();
         if (begin_card(text(Text::VehicleControls))) {
             using extra_features::Action;
             int i = 0;
@@ -1564,6 +1608,7 @@ private:
     int max_wanted_level_{5};
     std::int64_t cash_amount_{999999};
     int bank_level_{};
+    float paint_colour_[3]{0.85f, 0.1f, 0.1f};
     float max_speed_{};
     ULONGLONG next_health_refresh_{};
     ULONGLONG next_world_refresh_{};

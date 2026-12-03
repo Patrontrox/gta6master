@@ -327,6 +327,43 @@ void hex_dump(std::ofstream& out, const char* label, std::uintptr_t address, std
 }
 } // namespace
 
+bool list_vehicle_items(Entity vehicle, std::vector<VehicleItem>& items, bool& installed_known) noexcept {
+    items.clear();
+    installed_known = false;
+    const auto comp = component(vehicle, 0x04E681D0);
+    std::uint32_t allowed{};
+    std::uintptr_t list{};
+    if (!comp || !read(comp + 0x304, allowed) || !read(comp + 0x308, list) || !list || allowed > 512) return false;
+    std::uint32_t installed_count{};
+    std::uintptr_t installed_list{};
+    std::uint32_t installed[256]{};
+    if (read(comp + 0x290 + 0x0C, installed_count) && read(comp + 0x290 + 0x10, installed_list) && installed_list)
+        installed_count = std::min<std::uint32_t>(installed_count, 256);
+    else
+        installed_count = 0;
+    for (std::uint32_t i = 0; i < installed_count; ++i)
+        if (!read(installed_list + i * 4ull, installed[i])) { installed_count = i; break; }
+    try {
+        items.reserve(allowed);
+        for (std::uint32_t i = 0; i < allowed; ++i) {
+            std::uintptr_t def{};
+            std::uint8_t usable{};
+            VehicleItem item;
+            if (!read(list + i * 8ull, def) || !def || !read(def + 0x19, usable) || usable != 1 ||
+                !read(def + 0x20, item.hash) || !item.hash) continue;
+            read(def + 0x28, item.slot);
+            for (std::uint32_t k = 0; k < installed_count; ++k)
+                if (installed[k] == item.hash) { item.installed = true; installed_known = true; }
+            items.push_back(item);
+        }
+    } catch (...) {
+        items.clear();
+        return false;
+    }
+    std::stable_sort(items.begin(), items.end(), [](const VehicleItem& a, const VehicleItem& b) { return a.slot < b.slot; });
+    return true;
+}
+
 bool dump_vehicle_parts(Entity vehicle, const std::filesystem::path& path) noexcept {
     std::error_code error;
     std::filesystem::create_directories(path.parent_path(), error);

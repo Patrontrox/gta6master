@@ -63,3 +63,9 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+4. Kaxus Menu / vice-runtime (https://github.com/zzeerrzz/vice-runtime),
+   GPL-3.0: the vehicle part list layout (src/trainer_features.cpp,
+   list_vehicle_items) and the vehicle tint native (src/vehicle_editor.cpp).
+   GPL-3.0 is compatible with this project's GPL-3.0-or-later licence; see
+   LICENSE for its text.
