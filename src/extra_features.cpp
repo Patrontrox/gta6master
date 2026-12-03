@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <mutex>
 #include <string>
+#include <vector>
 
 namespace extra_features {
 namespace {
@@ -90,6 +91,28 @@ constexpr std::uint64_t kRandomTrains = 0x817D5675EEA93911;
 constexpr std::uint64_t kRandomBoats = 0xB1C924780BB2BB92;
 constexpr std::uint64_t kAllPedsFleeThisFrame = 0xD0E214F52A3E6759;
 constexpr std::uint64_t kModAdd = 0xF8D9720AB9633C40;
+// Natives used by the features from FRO Trainer (same NativeDB; FRO checked them in game on this build).
+constexpr std::uint64_t kGetClosestPed = 0x58807E9B3CC54789;
+constexpr std::uint64_t kIsPedAPlayer = 0x73934974EDACB3CB;
+constexpr std::uint64_t kClearPedTasksImmediately = 0x834CDF67555CB075;
+constexpr std::uint64_t kStopFireInRange = 0x42BDE8F724C70DB8;
+constexpr std::uint64_t kStopEntityFire = 0x3BF3E1677C6F8AE2;
+constexpr std::uint64_t kClearPedBloodDamage = 0x5A5BA7E8701DD98A;
+constexpr std::uint64_t kClearPedWetness = 0x255BC181638DF889;
+constexpr std::uint64_t kSetPedSweat = 0xA69C82E0D84FBFA0;
+constexpr std::uint64_t kChargeSpecialAbility = 0x8C63A2329E25363C;
+constexpr std::uint64_t kSetMaxTimeUnderwater = 0xD7261ADD945BD73A;
+constexpr std::uint64_t kSetMaxTimeInWater = 0xF99DEEC2BC37AE96;
+constexpr std::uint64_t kSetEntityCollision = 0xF6BAC47309907DF6;
+constexpr std::uint64_t kSetTyreBurst = 0x7EBEF0D1E7E88C8D;
+constexpr std::uint64_t kSetOnGroundProperly = 0xFE1F80AD8D9CCCDA;
+constexpr std::uint64_t kSetDoorBroken = 0x5E39287F699930DF;
+constexpr std::uint64_t kSetHandbrake = 0x3B1668EF6E41AE51;
+constexpr std::uint64_t kSetBurnout = 0x59D3075D3CDA5945;
+constexpr std::uint64_t kSetIndicatorLights = 0x1561A233A564614A;
+constexpr std::uint64_t kSetAlarm = 0xAF1B44ADE11A2AB3;
+constexpr std::uint64_t kSetFullBeam = 0x9408EC238C9C66B2;
+constexpr std::uint64_t kSetVehicleMaxSpeed = 0xD264EE6C33562751;
 
 // Performance pack. Categories are joaat(slot name); parts are the upgrade words that
 // Save Garage documents for every vehicle class. Nitro (boost) is the part the trainer already installs.
@@ -184,6 +207,22 @@ void release(Toggle toggle, Ped ped) {
     case Toggle::NoCops: invoke<void>(kCreateRandomCops, true); break;
     case Toggle::NoTrains: invoke<void>(kRandomTrains, true); break;
     case Toggle::NoBoats: invoke<void>(kRandomBoats, true); break;
+    case Toggle::UnlimitedBreath:
+        // The stock limits cannot be read; FRO restores the same assumed 30 s.
+        invoke<void>(kSetMaxTimeUnderwater, ped, 30.0f);
+        invoke<void>(kSetMaxTimeInWater, ped, 30.0f);
+        break;
+    case Toggle::NoCollision: invoke<void>(kSetEntityCollision, ped, true, false, false); break;
+    case Toggle::Handbrake: if (vehicle.IsValid()) invoke<void>(kSetHandbrake, vehicle, false); break;
+    case Toggle::Burnout: if (vehicle.IsValid()) invoke<void>(kSetBurnout, vehicle, false); break;
+    case Toggle::HazardLights:
+        if (vehicle.IsValid()) {
+            invoke<void>(kSetIndicatorLights, vehicle, false, false);
+            invoke<void>(kSetIndicatorLights, vehicle, true, false);
+        }
+        break;
+    case Toggle::Alarm: if (vehicle.IsValid()) invoke<void>(kSetAlarm, vehicle, false); break;
+    case Toggle::FullBeam: if (vehicle.IsValid()) invoke<void>(kSetFullBeam, vehicle, false); break;
     default: break;
     }
 }
@@ -213,6 +252,58 @@ void check_performance_pack() {
     }
     game_features::report_status(installed == static_cast<int>(std::size(kPerformance))
         ? Text::PerformanceInstalled : installed ? Text::PerformancePartial : Text::PerformanceFailed);
+}
+
+// Entities around the player. The pool-walking natives (GET_PED_NEARBY_*) take an array whose layout
+// for 16-byte GUIDs is not documented, so this samples the documented "closest" natives on a grid and
+// keeps the distinct results. Up to 25 entities within about 30 m per press.
+constexpr int kGridHalf = 2;
+constexpr float kGridStep = 12.0f;
+constexpr float kGridRadius = 9.0f;
+
+template<typename Add>
+void sample_grid(Vector3 centre, Add add) {
+    for (int gx = -kGridHalf; gx <= kGridHalf; ++gx)
+        for (int gy = -kGridHalf; gy <= kGridHalf; ++gy)
+            add(Vector3{centre.x + gx * kGridStep, centre.y + gy * kGridStep, centre.z});
+}
+
+void add_unique(std::vector<Entity>& list, Entity entity) {
+    if (!entity.IsValid()) return;
+    for (const auto& known : list) if (known == entity) return;
+    list.push_back(entity);
+}
+
+std::vector<Entity> nearby_vehicles(Ped ped, bool include_own) {
+    std::vector<Entity> found;
+    const auto own = vehicle_of(ped);
+    sample_grid(invoke<Vector3>(kGetEntityCoords, ped, false), [&](Vector3 point) {
+        const auto vehicle = invoke<Entity>(kGetClosestVehicle, point, kGridRadius, std::uint32_t{0}, std::int32_t{70});
+        if (!vehicle.IsValid() || (!include_own && vehicle == own) || !invoke<bool>(kDoesEntityExist, vehicle)) return;
+        add_unique(found, vehicle);
+    });
+    return found;
+}
+
+std::vector<Entity> nearby_peds(Ped ped) {
+    std::vector<Entity> found;
+    const auto other = invoke<Ped>(kSecondaryPlayerPed);
+    sample_grid(invoke<Vector3>(kGetEntityCoords, ped, false), [&](Vector3 point) {
+        alignas(16) Entity out{};
+        if (!invoke<bool>(kGetClosestPed, point, kGridRadius, true, true, reinterpret_cast<std::uint64_t>(&out),
+                false, false, false, std::int32_t{-1}))
+            return;
+        if (!out.IsValid() || out == ped || out == other || !invoke<bool>(kDoesEntityExist, out) ||
+            invoke<bool>(kIsPedAPlayer, out))
+            return;
+        add_unique(found, out);
+    });
+    return found;
+}
+
+Text report_nearby(const char* what, std::size_t count) {
+    gta6master_log::write(std::string("Nearby ") + what + ": " + std::to_string(count) + " affected.");
+    return count ? Text::ExtraDone : Text::NothingNearby;
 }
 
 Text perform(Action action) {
@@ -334,6 +425,60 @@ Text perform(Action action) {
         g_pack_check = PackCheck{vehicle, GetTickCount64() + 1500};
         return Text::PerformanceInstalling;
     }
+    case Action::ChargeAbility:
+        // Types 0 and 1 are the two the game's scripts charge.
+        for (std::int32_t type = 0; type < 2; ++type) invoke<void>(kChargeSpecialAbility, ped, type, 1.0f, false, false);
+        return Text::ExtraDone;
+    case Action::CleanPlayer:
+        invoke<void>(kClearPedBloodDamage, ped);
+        invoke<void>(kClearPedWetness, ped);
+        invoke<void>(kSetPedSweat, ped, 0.0f);
+        return Text::ExtraDone;
+    case Action::ExtinguishPlayer:
+        invoke<void>(kStopEntityFire, ped, false, true);
+        if (vehicle.IsValid()) invoke<void>(kStopEntityFire, vehicle, false, true);
+        return Text::ExtraDone;
+    case Action::BurstTyres:
+        if (need_vehicle()) return Text::VehicleRequired;
+        for (std::int32_t tyre = 0; tyre < 8; ++tyre) invoke<void>(kSetTyreBurst, vehicle, tyre, true, 1000.0f);
+        return Text::ExtraDone;
+    case Action::FlipUpright:
+        if (need_vehicle()) return Text::VehicleRequired;
+        invoke<bool>(kSetOnGroundProperly, vehicle, true, std::int32_t{0}, false);
+        return Text::ExtraDone;
+    case Action::BreakDoors:
+        if (need_vehicle()) return Text::VehicleRequired;
+        for (std::int32_t door = 0; door < 6; ++door) invoke<void>(kSetDoorBroken, vehicle, door, false);
+        return Text::ExtraDone;
+    case Action::KillNearbyPeds: {
+        const auto peds = nearby_peds(ped);
+        for (const auto& target : peds) invoke<void>(kSetEntityHealth, target, std::int32_t{0}, Entity{}, false, false);
+        return report_nearby("pedestrians killed", peds.size());
+    }
+    case Action::StopNearbyPeds: {
+        const auto peds = nearby_peds(ped);
+        for (const auto& target : peds) invoke<void>(kClearPedTasksImmediately, target, false, false);
+        return report_nearby("pedestrians stopped", peds.size());
+    }
+    case Action::ExplodeNearbyVehicles: {
+        const auto vehicles = nearby_vehicles(ped, false);
+        for (const auto& target : vehicles) invoke<void>(kExplodeVehicle, target, true, false, Entity{});
+        return report_nearby("vehicles exploded", vehicles.size());
+    }
+    case Action::RepairNearbyVehicles: {
+        const auto vehicles = nearby_vehicles(ped, true);
+        for (const auto& target : vehicles) full_repair(target);
+        return report_nearby("vehicles repaired", vehicles.size());
+    }
+    case Action::LaunchNearbyVehicles: {
+        const auto vehicles = nearby_vehicles(ped, false);
+        for (const auto& target : vehicles) invoke<void>(kSetEntityVelocity, target, Vector3{0.0f, 0.0f, 25.0f});
+        return report_nearby("vehicles launched", vehicles.size());
+    }
+    case Action::StopFires:
+        invoke<void>(kStopFireInRange, invoke<Vector3>(kGetEntityCoords, ped, false), 50.0f);
+        invoke<void>(kStopEntityFire, ped, false, true);
+        return Text::ExtraDone;
     default: return Text::ActionFailed;
     }
 }
@@ -393,6 +538,19 @@ bool set_wind(float speed) {
     if (!available()) return false;
     return game_features::queue_action(Text::ActionQueued, [speed] {
         invoke<void>(kSetWindSpeed, std::clamp(speed, 0.0f, 12.0f));
+        return Text::ExtraDone;
+    });
+}
+
+bool set_max_speed(float kmh) {
+    if (!available() || !find_handler(kSetVehicleMaxSpeed)) return false;
+    const float speed = kmh <= 0.0f ? 0.0f : std::clamp(kmh, 10.0f, 1000.0f) / 3.6f;
+    return game_features::queue_action(Text::ActionQueued, [speed] {
+        const auto ped = player();
+        if (!ped.IsValid()) return Text::LocalPlayerNotReady;
+        const auto vehicle = vehicle_of(ped);
+        if (!vehicle.IsValid()) return Text::VehicleRequired;
+        invoke<void>(kSetVehicleMaxSpeed, vehicle, speed);   // 0 lifts the limit
         return Text::ExtraDone;
     });
 }
@@ -468,6 +626,23 @@ void tick() {
     if (on(Toggle::NoCops)) invoke<void>(kCreateRandomCops, false);
     if (on(Toggle::NoTrains)) invoke<void>(kRandomTrains, false);
     if (on(Toggle::NoBoats)) invoke<void>(kRandomBoats, false);
+    if (on(Toggle::KeepAbilityCharged))
+        for (std::int32_t type = 0; type < 2; ++type) invoke<void>(kChargeSpecialAbility, ped, type, 1.0f, false, false);
+    if (on(Toggle::UnlimitedBreath)) {
+        invoke<void>(kSetMaxTimeUnderwater, ped, 100000.0f);
+        invoke<void>(kSetMaxTimeInWater, ped, 100000.0f);
+    }
+    if (on(Toggle::NoCollision)) invoke<void>(kSetEntityCollision, ped, false, false, false);
+    if (vehicle.IsValid()) {
+        if (on(Toggle::Handbrake)) invoke<void>(kSetHandbrake, vehicle, true);
+        if (on(Toggle::Burnout)) invoke<void>(kSetBurnout, vehicle, true);
+        if (on(Toggle::HazardLights)) {
+            invoke<void>(kSetIndicatorLights, vehicle, false, true);
+            invoke<void>(kSetIndicatorLights, vehicle, true, true);
+        }
+        if (on(Toggle::Alarm)) invoke<void>(kSetAlarm, vehicle, true);
+        if (on(Toggle::FullBeam)) invoke<void>(kSetFullBeam, vehicle, true);
+    }
     if (on(Toggle::FollowPcClock)) {
         SYSTEMTIME time{};
         GetLocalTime(&time);

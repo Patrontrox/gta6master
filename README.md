@@ -51,6 +51,7 @@ The translation catalog stores both languages for each built-in string. Keep for
 
 - **Performance pack** (Vehicle → Performance and Dashboard) fits turbo (`induction` 0xDA2AA669 → 0x03B0DBD7), transmission (`transmission` 0x03BC4FB4 → 0x20D4DD0A) and nitrous (`boost` 0xCF237743 → 0x587B20F4) with the existing part-add Native, then reads each category back. Categories are `joaat(slot)`; the part words come from Save Garage's documented upgrades, and the nitrous pair matches the part this trainer already installed. **Engine power** (x1–x50) uses `SET_VEHICLE_CHEAT_POWER_INCREASE`.
 - **Ported from ViceMenu** ([vicehook](https://github.com/0x000NULL/vicehook), MIT, © 2026 Ethan Aldrich), using VicHook's NativeDB for this build: police/everyone ignore you, unlimited stamina, fast run, freeze, super jump, launch up, heal all vitals, bring/go to the other character; explosive bullets and one-shot kills on the aimed target, the game's cheat weapon sets; full repair, fix tyres, boost, stop, jump, doors, locks, lights, explode, seatbelt, invisible vehicle; into nearest vehicle, up/down 5 m; hour ±1 and presets, follow the PC clock; traffic and pedestrian density, no random police/trains/boats, pedestrians flee, gravity, rain, wind, back to normal weather, clear area, explosion ahead; clear screen effects, next radio track, stop camera shake; position and speed readout. Never wanted now also uses `CLEAR_PLAYER_WANTED_LEVEL` and `_SET_DISABLE_PLAYER_WANTED_LEVEL`.
+- **Ported from FRO Trainer** ([fro-trainer](https://github.com/fraustiz/fro-trainer), MIT, © 2026 Fraustiz): BuckMe bank account filled up to the limit of your BuckMe level; charge or keep charged the special ability, unlimited breath underwater, walk through objects, clean blood/water/sweat, put out fire; burst tyres, flip upright, break doors, handbrake, burnout, hazard lights, alarm, full beam, top speed limit; around you (about 30 m): kill or stop pedestrians, explode, repair or launch vehicles, put out fires.
 
 These additions compile but have not yet been verified in-game.
 
@@ -145,13 +146,17 @@ cmake -S . -B build/gta6master-package-build -G "Visual Studio 17 2022" -A x64 -
 cmake --build build/gta6master-package-build --config Release --parallel
 cmake --install build/gta6master-package-build --config Release --prefix build/gta6master-release
 New-Item -ItemType Directory -Force build/gta6master-distribution
-Copy-Item build/gta6master-release/gta6master.exe,build/gta6master-release/gta6master-cli.exe,build/gta6master-release/gta6master.dll,build/gta6master-release/README.md,build/gta6master-release/README.zh-CN.md,build/gta6master-release/LICENSE,build/gta6master-release/LICENSE-Dear-ImGui.txt,build/gta6master-release/LICENSE-MinHook.txt,build/gta6master-release/LICENSE-Lua-5.4.txt build/gta6master-distribution
+Copy-Item build/gta6master-release/gta6master.exe,build/gta6master-release/gta6master-cli.exe,build/gta6master-release/gta6master.dll,build/gta6master-release/README.md,build/gta6master-release/README.zh-CN.md,build/gta6master-release/LICENSE,build/gta6master-release/LICENSE-MIT-original.txt,build/gta6master-release/THIRD_PARTY_NOTICES.txt,build/gta6master-release/LICENSE-Dear-ImGui.txt,build/gta6master-release/LICENSE-MinHook.txt,build/gta6master-release/LICENSE-Lua-5.4.txt build/gta6master-distribution
 New-Item -ItemType Directory -Force build/gta6master-distribution/examples
 Copy-Item build/gta6master-release/examples/quick_actions.lua build/gta6master-distribution/examples
 Copy-Item build/gta6master-release/examples/native_invoke.lua,build/gta6master-release/examples/position_probe.lua,build/gta6master-release/examples/vehicle_flags.lua build/gta6master-distribution/examples
 Compress-Archive -Path build/gta6master-distribution/* -DestinationPath build/gta6master-x64.zip -Force
 ```
 
-The ZIP contains the MIT project license and the licenses for Dear ImGui v1.92.6, MinHook v1.3.4, and Lua 5.4.8. [Project license](LICENSE)
+The ZIP contains the project license (GPL-3.0-or-later), the original project's MIT license, the third-party notices, and the licenses for Dear ImGui v1.92.6, MinHook v1.3.4, and Lua 5.4.8. [Project license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.txt)
 
 CTest uses a standalone Win32 host to exercise loading, startup logging, menu visibility, title-bar dragging, control hit testing, unloading, reloading, and the Lua memory API. Test **Insert** and **Esc** with the actual game window focused. In-game testing confirmed that the loader found the correct runner, the DLL loaded, the log recorded 6,818 Native handlers and hook initialization, and VIctory remained responsive.
+
+## License
+
+Since December 2026 gta6master is distributed under the GNU General Public License v3.0 or later ([LICENSE](LICENSE)), so GPL-3.0-compatible code can be merged in. The original project's MIT license is kept in [LICENSE-MIT-original.txt](LICENSE-MIT-original.txt) and the MIT notices of ported code in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).

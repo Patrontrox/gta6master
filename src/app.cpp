@@ -8,6 +8,7 @@
 #include "trainer_features.hpp"
 #include "player_progress.hpp"
 #include "vehicle_spawn.hpp"
+#include "bank_account.hpp"
 #include "extra_features.hpp"
 
 #include <d3d11.h>
@@ -844,6 +845,12 @@ private:
             extra_button(Action::LaunchUp, Text::LaunchUp, 2, i++);
             extra_button(Action::BringOtherCharacter, Text::BringOtherCharacter, 2, i++);
             extra_button(Action::GoToOtherCharacter, Text::GoToOtherCharacter, 2, i++);
+            extra_button(Action::ChargeAbility, Text::ChargeAbility, 2, i++);
+            extra_button(Action::CleanPlayer, Text::CleanPlayer, 2, i++);
+            extra_button(Action::ExtinguishPlayer, Text::ExtinguishPlayer, 2, i++);
+            extra_toggle(Toggle::KeepAbilityCharged, Text::KeepAbilityCharged);
+            extra_toggle(Toggle::UnlimitedBreath, Text::UnlimitedBreath);
+            extra_toggle(Toggle::NoCollision, Text::NoCollision);
             extra_toggle(Toggle::PoliceIgnore, Text::PoliceIgnore);
             extra_toggle(Toggle::EveryoneIgnore, Text::EveryoneIgnore);
             extra_toggle(Toggle::UnlimitedStamina, Text::UnlimitedStamina);
@@ -886,6 +893,23 @@ private:
                 player_progress::cash_busy() || cash_amount_ <= 0 || cash_amount_ > 10000000);
             if (ImGui::Button(text(Text::AddCash))) player_progress::add_cash(cash_amount_);
             ImGui::EndDisabled();
+        }
+        end_card();
+        if (begin_card(text(Text::BankSection))) {
+            hint(text(Text::BankHelp));
+            const char* levels[]{"$15,000", "$100,000", "$500,000", "$2,000,000"};
+            ImGui::SetNextItemWidth(220.0f * dpi_scale_);
+            ImGui::Combo(text(Text::BankLevel), &bank_level_, levels, IM_ARRAYSIZE(levels));
+            ImGui::BeginDisabled(!bank_account::available());
+            if (ImGui::Button(text(Text::BankFill))) bank_account::fill(bank_level_);
+            ImGui::SameLine();
+            if (ImGui::Button(text(Text::BankReadBalance))) bank_account::refresh();
+            ImGui::EndDisabled();
+            if (const auto balance = bank_account::balance()) {
+                char line[96]{};
+                sprintf_s(line, text(Text::BankBalance), static_cast<unsigned long long>(*balance));
+                ImGui::TextUnformatted(line);
+            }
         }
         end_card();
     }
@@ -1037,8 +1061,21 @@ private:
             extra_button(Action::UnlockDoors, Text::UnlockDoors, 3, i++);
             extra_button(Action::LightsOn, Text::LightsOn, 3, i++);
             extra_button(Action::LightsNormal, Text::LightsNormal, 3, i++);
+            extra_button(Action::BurstTyres, Text::BurstTyres, 3, i++);
+            extra_button(Action::FlipUpright, Text::FlipUpright, 3, i++);
+            extra_button(Action::BreakDoors, Text::BreakDoors, 3, i++);
             extra_toggle(extra_features::Toggle::Seatbelt, Text::Seatbelt);
             extra_toggle(extra_features::Toggle::InvisibleVehicle, Text::InvisibleVehicle);
+            extra_toggle(extra_features::Toggle::Handbrake, Text::Handbrake);
+            extra_toggle(extra_features::Toggle::Burnout, Text::Burnout);
+            extra_toggle(extra_features::Toggle::HazardLights, Text::HazardLights);
+            extra_toggle(extra_features::Toggle::Alarm, Text::VehicleAlarm);
+            extra_toggle(extra_features::Toggle::FullBeam, Text::FullBeam);
+            ImGui::SetNextItemWidth(240 * dpi_scale_);
+            ImGui::SliderFloat(text(Text::MaxSpeed), &max_speed_, 0.0f, 500.0f, "%.0f");
+            ImGui::BeginDisabled(!extra_features::available());
+            if (ImGui::Button(text(Text::ApplyMaxSpeed))) extra_features::set_max_speed(max_speed_);
+            ImGui::EndDisabled();
         }
         end_card();
         if (begin_card(text(Text::VehicleUpgrades))) {
@@ -1242,6 +1279,17 @@ private:
             extra_button(Action::ClearWeatherPersist, Text::ClearWeatherPersist, 3, i++);
             extra_button(Action::ClearArea, Text::ClearArea, 3, i++);
             extra_button(Action::ExplosionAhead, Text::ExplosionAhead, 3, i++);
+        }
+        end_card();
+        if (begin_card(text(Text::NearbySection))) {
+            hint(text(Text::NearbyHelp));
+            int i = 0;
+            extra_button(Action::KillNearbyPeds, Text::KillNearbyPeds, 3, i++);
+            extra_button(Action::StopNearbyPeds, Text::StopNearbyPeds, 3, i++);
+            extra_button(Action::StopFires, Text::StopFires, 3, i++);
+            extra_button(Action::ExplodeNearbyVehicles, Text::ExplodeNearbyVehicles, 3, i++);
+            extra_button(Action::RepairNearbyVehicles, Text::RepairNearbyVehicles, 3, i++);
+            extra_button(Action::LaunchNearbyVehicles, Text::LaunchNearbyVehicles, 3, i++);
         }
         end_card();
         if (begin_card(text(Text::MiscSection))) {
@@ -1515,6 +1563,8 @@ private:
     int wanted_level_{};
     int max_wanted_level_{5};
     std::int64_t cash_amount_{999999};
+    int bank_level_{};
+    float max_speed_{};
     ULONGLONG next_health_refresh_{};
     ULONGLONG next_world_refresh_{};
     ULONGLONG next_location_load_{};

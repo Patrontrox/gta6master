@@ -13,6 +13,9 @@ enum class Toggle {
     ExplosiveAmmo, OneShot,
     Seatbelt, InvisibleVehicle,
     NoCops, NoTrains, NoBoats, PedsFlee, FollowPcClock,
+    // From FRO Trainer (github.com/fraustiz/fro-trainer, MIT, Copyright (c) 2026 Fraustiz).
+    KeepAbilityCharged, UnlimitedBreath, NoCollision,
+    Handbrake, Burnout, HazardLights, Alarm, FullBeam,
     Count
 };
 
@@ -23,6 +26,10 @@ enum class Action {
     HourForward, HourBack, Morning, Noon, Evening, Midnight, ClearWeatherPersist,
     ClearArea, ExplosionAhead, ClearScreenEffects, NextRadioTrack, StopCameraShake,
     PerformancePack,
+    // From FRO Trainer.
+    ChargeAbility, CleanPlayer, ExtinguishPlayer,
+    BurstTyres, FlipUpright, BreakDoors,
+    KillNearbyPeds, StopNearbyPeds, ExplodeNearbyVehicles, RepairNearbyVehicles, LaunchNearbyVehicles, StopFires,
     Count
 };
 
@@ -38,6 +45,7 @@ void set_ped_density(float value) noexcept;         // 1 = normal
 bool set_gravity(int level);                         // 0 normal .. 3 none
 bool set_rain(float level);
 bool set_wind(float speed);
+bool set_max_speed(float kmh);                       // 0 = no limit
 
 struct Readout {
     float x{}, y{}, z{};
