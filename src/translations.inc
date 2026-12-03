@@ -525,6 +525,7 @@ MESSAGE(CharacterLeaveVehicle, "Get out of the vehicle first.", "请先下车。
 MESSAGE(CharacterRestored, "Back to your own character.", "已恢复为原角色。", "Has vuelto a tu personaje.")
 MESSAGE(CharacterNothingToRestore, "You are already your own character.", "你已是原角色。", "Ya eres tu propio personaje.")
 MESSAGE(CharacterNeedLucia, "Play or stand near Lucia once so her clothes are remembered.", "请先以露西亚游玩或靠近她，以记住其服装。", "Juega con Lucía o acércate a ella una vez para recordar su ropa.")
+MESSAGE(CharacterNeedMandy, "Use \"Play as Mandy\" once (then go back) so her face and body are remembered.", "请先用一次“扮演曼迪”（再恢复），以记住她的脸和身体。", "Usa una vez \"Jugar como Mandy\" (y vuelve) para que se recuerden su cara y su cuerpo.")
 MESSAGE(OutfitApplied, "Outfit applied.", "已应用服装。", "Ropa aplicada.")
 MESSAGE(OutfitApplying, "Applying outfit...", "正在应用服装……", "Aplicando ropa...")
 MESSAGE(OutfitFailed, "Outfit could not be changed.", "无法更改服装。", "No se pudo cambiar la ropa.")

@@ -578,6 +578,18 @@ void step_dress() {
 }
 
 // Story-character clothes for the Mandy look: Lucia's clothing on Mandy's own head and body.
+constexpr std::uint64_t kSetEntityVisibleCf = 0x37B27ED0E86B4B03;
+constexpr std::uint64_t kFreezeEntityCf = 0x294E68AB82610485;
+constexpr std::uint64_t kSetEntityCollisionCf = 0xF6BAC47309907DF6;
+
+// The character the player leaves is kept, out of sight, until "Back to my character".
+void hide_original(Ped ped, bool hide) {
+    if (!ped.IsValid() || !invoke<bool>(kDoesEntityExist, ped)) return;
+    invoke<void>(kSetEntityVisibleCf, ped, !hide);
+    invoke<void>(kFreezeEntityCf, ped, hide);
+    invoke<void>(kSetEntityCollisionCf, ped, !hide, false, false);
+}
+
 std::vector<Item> mandy_in_lucia_clothes() {
     std::vector<Item> items;
     if (const auto mandy = g_remembered.find(kModels[2]); mandy != g_remembered.end())
@@ -616,6 +628,7 @@ Text finish_switch(SwitchJob& job) {
     } else {
         g_original = ped;
         invoke<void>(kSetEntityCoords, ped, side, false, false, false, false, -1.0f);
+        hide_original(ped, true);
     }
     g_current = made_handle;
     {
@@ -746,6 +759,7 @@ Text do_back() {
     const float heading = invoke<float>(kGetEntityHeading, ped);
     const auto current_ptr = local_ped();
     const auto original_ptr = entity_of(g_original);
+    hide_original(g_original, false);
     if (!invoke<bool>(kChangePlayerPed, std::uint32_t{0}, g_original, false, false, false) ||
         local_ped() != original_ptr)
         return Text::CharacterFailed;
@@ -808,6 +822,7 @@ bool mandy_with_lucia_clothes() {
         learn(player());
         learn(invoke<Ped>(kSecondaryPlayerPed));
         if (g_remembered.find(kModels[1]) == g_remembered.end()) return Text::CharacterNeedLucia;
+        if (g_remembered.find(kModels[2]) == g_remembered.end()) return Text::CharacterNeedMandy;
         return begin_switch(kModels[2], mandy_in_lucia_clothes(), true) ? Text::CharacterLoading : Text::CharacterFailed;
     });
 }
