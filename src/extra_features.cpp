@@ -48,6 +48,8 @@ constexpr std::uint64_t kSimulateInputGait = 0xBDD3BCAA05F3F9C3;
 constexpr std::uint64_t kDropWeapon = 0x1AFD2C98310B39A2;
 constexpr std::uint64_t kRemoveAllAmmo = 0x14344DEBE47C3F21;
 constexpr std::uint64_t kHidePedWeapons = 0x21C39C1303337791;
+constexpr std::uint64_t kGetCurrentPedWeapon = 0x465FE2ABC5781BB4;   // (ped, u32* out, int, bool) -> bool
+constexpr std::uint32_t kWeaponUnarmed = 0xA2719263;
 constexpr std::uint64_t kDropsWeaponsWhenDead = 0xE2E62E57B89518D3;
 constexpr std::uint64_t kSetDirtLevel = 0x116EA2F58A73CB9F;
 constexpr std::uint64_t kSetVehicleGravity = 0x588ADBCC60B33179;
@@ -241,6 +243,7 @@ void release(Toggle toggle, Ped ped) {
         break;
     case Toggle::Alarm: if (vehicle.IsValid()) invoke<void>(kSetAlarm, vehicle, false); break;
     case Toggle::OnlyDamagedByPlayer: invoke<void>(kOnlyDamagedByPlayer, ped, false); break;
+    case Toggle::HideWeaponsWhenUnarmed: invoke<void>(kHidePedWeapons, ped, std::int32_t{2}, false); break;
     case Toggle::NoGravity: invoke<void>(kSetPedGravity, ped, true); break;
     case Toggle::KeepWeaponsWhenDead: invoke<void>(kDropsWeaponsWhenDead, ped, std::int32_t{0}, true); break;
     case Toggle::VehicleNoGravity: if (vehicle.IsValid()) invoke<void>(kSetVehicleGravity, vehicle, true); break;
@@ -812,6 +815,22 @@ void tick() {
     if (on(Toggle::NoGravity)) invoke<void>(kSetPedGravity, ped, false);
     if (on(Toggle::AutoWalk))
         invoke<void>(kSimulateInputGait, invoke<std::int32_t>(kPlayerIndex), 1.0f, std::int32_t{1000}, 0.0f, false, false);
+    if (on(Toggle::HideWeaponsWhenUnarmed)) {
+        // With the hand chosen in the weapon wheel, the carried guns are hidden from police and people; picking a
+        // weapon shows them again. Re-applied every second in case the game shows them on its own.
+        alignas(16) std::uint32_t current = 0;
+        const bool holding = invoke<bool>(kGetCurrentPedWeapon, ped, reinterpret_cast<std::uint64_t>(&current),
+            std::int32_t{0}, true);
+        const bool unarmed = !holding || current == 0 || current == kWeaponUnarmed;
+        static int hidden = -1;
+        static ULONGLONG next = 0;
+        const auto now = GetTickCount64();
+        if (static_cast<int>(unarmed) != hidden || (unarmed && now >= next)) {
+            invoke<void>(kHidePedWeapons, ped, std::int32_t{2}, unarmed);
+            hidden = unarmed;
+            next = now + 1000;
+        }
+    }
     if (on(Toggle::KeepWeaponsWhenDead)) invoke<void>(kDropsWeaponsWhenDead, ped, std::int32_t{0}, false);
     if (vehicle.IsValid()) {
         if (on(Toggle::VehicleNoGravity)) invoke<void>(kSetVehicleGravity, vehicle, false);

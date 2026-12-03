@@ -138,9 +138,11 @@ std::optional<WeaponAcquisition> g_weapon_acquisition;
 std::atomic<bool> g_weapon_acquisition_pending{};
 
 struct Loadout {
-    enum class Phase { Next, WaitOwned, WaitEquip } phase{Phase::Next};
+    enum class Phase { Next, WaitOwned, WaitEquip, Pause } phase{Phase::Next};
     native_invoker::Ped ped{};
     std::vector<std::uint32_t> weapons;
+    std::vector<std::uint32_t> retry;   // Refused or unconfirmed this pass: asked again in a later pass.
+    int pass{};
     std::size_t index{};
     ULONGLONG deadline{};
 };
@@ -262,12 +264,39 @@ void tick_loadout() {
     const auto advance = [&](bool granted) {
         (granted ? g_loadout_granted : g_loadout_skipped).fetch_add(1);
         ++loadout.index;
-        g_loadout_processed.store(loadout.index);
+        g_loadout_processed.store(g_loadout_granted.load() + g_loadout_skipped.load());
         loadout.phase = Loadout::Phase::Next;
+    };
+    // The game takes a limited number of inventory transactions at once: a refused or slow weapon is asked
+    // again after the others, with a pause, up to three passes in all.
+    const auto defer = [&](std::uint32_t weapon) {
+        loadout.retry.push_back(weapon);
+        ++loadout.index;
+        loadout.phase = Loadout::Phase::Pause;
+        loadout.deadline = now + 250;
     };
     switch (loadout.phase) {
     case Loadout::Phase::Next: {
-        if (loadout.index >= loadout.weapons.size()) { finish_loadout(Text::GiveAllWeaponsDone); return; }
+        if (loadout.index >= loadout.weapons.size()) {
+            if (!loadout.retry.empty() && loadout.pass < 2) {
+                ++loadout.pass;
+                gta6master_log::write("Give all weapons: pass " + std::to_string(loadout.pass + 1) + " for " +
+                    std::to_string(loadout.retry.size()) + " weapons.");
+                loadout.weapons = std::move(loadout.retry);
+                loadout.retry.clear();
+                loadout.index = 0;
+                loadout.phase = Loadout::Phase::Pause;
+                loadout.deadline = now + 1500;
+                return;
+            }
+            g_loadout_skipped.fetch_add(loadout.retry.size());
+            // Nothing left in the hand: the unarmed slot.
+            if (native_invoker::find_handler(kSetCurrentPedWeapon))
+                native_invoker::invoke<void>(kSetCurrentPedWeapon, ped, std::uint32_t{0xA2719263}, true,
+                    std::int32_t{0}, false, false, std::int32_t{0});
+            finish_loadout(Text::GiveAllWeaponsDone);
+            return;
+        }
         const auto weapon = loadout.weapons[loadout.index];
         if (!native_invoker::invoke<bool>(kIsWeaponValid, weapon)) { advance(false); return; }
         if (owns_weapon(ped, weapon)) {
@@ -277,8 +306,9 @@ void tick_loadout() {
             return;
         }
         if (!submit_weapon_acquisition(ped, weapon)) {
-            gta6master_log::write("Give all weapons: request rejected for weapon " + std::to_string(weapon));
-            advance(false);
+            gta6master_log::write("Give all weapons: request rejected for weapon " + std::to_string(weapon) +
+                (loadout.pass < 2 ? "; asking again later." : "."));
+            defer(weapon);
             return;
         }
         loadout.phase = Loadout::Phase::WaitOwned;
@@ -293,10 +323,13 @@ void tick_loadout() {
             loadout.deadline = now + 350;
         } else if (now >= loadout.deadline) {
             gta6master_log::write("Give all weapons: weapon " + std::to_string(weapon) + " was not confirmed in time.");
-            advance(false);
+            defer(weapon);
         }
         return;
     }
+    case Loadout::Phase::Pause:
+        if (now >= loadout.deadline) loadout.phase = Loadout::Phase::Next;
+        return;
     case Loadout::Phase::WaitEquip:
         // Give the equip request time to become the current weapon, then fill it.
         if (now < loadout.deadline) return;

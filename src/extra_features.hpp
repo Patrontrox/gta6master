@@ -20,6 +20,7 @@ enum class Toggle {
     NoNpcs,
     // From scripthook-vi (GPL-3.0-or-later).
     OnlyDamagedByPlayer, NoGravity, AutoWalk, KeepWeaponsWhenDead, VehicleNoGravity, InteriorLight,
+    HideWeaponsWhenUnarmed,
     Count
 };
 

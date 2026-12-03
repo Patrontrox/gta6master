@@ -864,6 +864,7 @@ private:
             extra_toggle(Toggle::NoGravity, Text::PlayerNoGravity);
             extra_toggle(Toggle::AutoWalk, Text::AutoWalk);
             extra_toggle(Toggle::KeepWeaponsWhenDead, Text::KeepWeaponsWhenDead);
+            extra_toggle(Toggle::HideWeaponsWhenUnarmed, Text::HideWeaponsWhenUnarmed);
             ImGui::SetNextItemWidth(240 * dpi_scale_);
             ImGui::SliderInt(text(Text::Accuracy), &accuracy_, 0, 100);
             if (ImGui::IsItemDeactivatedAfterEdit()) extra_features::set_accuracy(accuracy_);
@@ -1280,6 +1281,9 @@ private:
         } else if (const auto progress = game_features::give_all_weapons_progress(); progress.total) {
             ImGui::TextDisabled(text(Text::GiveAllWeaponsSummary), progress.granted, progress.skipped);
         }
+        ImGui::PushID("weapons_page");
+        extra_toggle(extra_features::Toggle::HideWeaponsWhenUnarmed, Text::HideWeaponsWhenUnarmed);
+        ImGui::PopID();
     }
 
     void draw_persistence_status() {
