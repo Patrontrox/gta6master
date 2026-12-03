@@ -587,6 +587,19 @@ void tick() {
         invoke<void>(kPedDensity, peds);
         invoke<void>(kScenarioPedDensity, peds);
     }
+    if (on(Toggle::NoNpcs)) {
+        // Z-ROX: no traffic, parked cars or people, and the area around the player cleared now and then.
+        invoke<void>(kVehicleDensity, 0.0f);
+        invoke<void>(kRandomVehicleDensity, 0.0f);
+        invoke<void>(kParkedVehicleDensity, 0.0f);
+        invoke<void>(kPedDensity, 0.0f);
+        invoke<void>(kScenarioPedDensity, 0.0f);
+        static ULONGLONG next_clear = 0;
+        if (GetTickCount64() >= next_clear) {
+            next_clear = GetTickCount64() + 250;
+            invoke<void>(kClearArea, invoke<Vector3>(kGetEntityCoords, ped, false), 500.0f, std::int32_t{0});
+        }
+    }
     if (on(Toggle::PedsFlee)) invoke<void>(kAllPedsFleeThisFrame, ped);
     if (on(Toggle::SuperJump)) {
         const bool jumping = invoke<bool>(kIsPedJumping, ped);

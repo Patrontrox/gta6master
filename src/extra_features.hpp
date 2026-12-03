@@ -16,6 +16,8 @@ enum class Toggle {
     // From FRO Trainer (github.com/fraustiz/fro-trainer, MIT, Copyright (c) 2026 Fraustiz).
     KeepAbilityCharged, UnlimitedBreath, NoCollision,
     Handbrake, Burnout, HazardLights, Alarm, FullBeam,
+    // From Z-ROX (GPL-3.0-or-later).
+    NoNpcs,
     Count
 };
 

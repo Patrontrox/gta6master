@@ -11,10 +11,12 @@
 #include "bank_account.hpp"
 #include "vehicle_editor.hpp"
 #include "extra_features.hpp"
+#include "character_features.hpp"
 
 #include <d3d11.h>
 #include <wrl/client.h>
 #include <algorithm>
+#include <cctype>
 #include <cfloat>
 #include <cstdio>
 #include <cmath>
@@ -913,6 +915,76 @@ private:
             }
         }
         end_card();
+        draw_character();
+    }
+
+    void draw_character() {
+        namespace cf = character_features;
+        const bool ok = cf::available();
+        const auto st = cf::state();
+        if (begin_card(text(Text::CharacterTitle))) {
+            if (!ok) hint(text(Text::CharacterUnavailable));
+            int i = 0;
+            if (grid_button(text(Text::PlayJason), 3, i++, ok)) cf::play_as(cf::Character::Jason);
+            if (grid_button(text(Text::PlayLucia), 3, i++, ok)) cf::play_as(cf::Character::Lucia);
+            if (grid_button(text(Text::PlayMandy), 3, i++, ok)) cf::play_as(cf::Character::Mandy);
+            if (grid_button(text(Text::MandyLuciaClothes), 2, 0, ok)) cf::mandy_with_lucia_clothes();
+            if (grid_button(text(Text::BackToYourself), 2, 1, ok && st.swapped)) cf::back_to_yourself();
+        }
+        end_card();
+        if (begin_card(text(Text::ClothesTitle))) {
+            int i = 0;
+            if (grid_button(text(Text::ReadClothes), 3, i++, ok)) cf::refresh_clothes();
+            if (grid_button(text(Text::TakeOffAll), 3, i++, ok)) cf::take_off_all_clothes();
+            if (grid_button(text(Text::PutBack), 3, i++, ok)) cf::put_clothes_back();
+            ImGui::BeginDisabled(!ok);
+            for (const auto& item : st.worn) {
+                if (!item.clothing) continue;
+                ImGui::PushID(static_cast<int>(item.hash));
+                if (ImGui::SmallButton("X")) cf::take_off(item.hash);
+                ImGui::SameLine();
+                ImGui::TextUnformatted(item.name.c_str());
+                ImGui::PopID();
+            }
+            for (int slot = 0; slot < cf::kOutfitSlots; ++slot) {
+                ImGui::PushID(1000 + slot);
+                ImGui::Text("%d", slot + 1);
+                ImGui::SameLine();
+                if (ImGui::SmallButton(text(Text::SaveSlot))) cf::save_outfit(slot);
+                ImGui::SameLine();
+                const bool filled = slot < static_cast<int>(st.saved_slots.size()) && st.saved_slots[slot];
+                ImGui::BeginDisabled(!filled);
+                if (ImGui::SmallButton(text(Text::WearSlot))) cf::wear_outfit(slot);
+                ImGui::EndDisabled();
+                ImGui::PopID();
+            }
+            ImGui::EndDisabled();
+        }
+        end_card();
+        if (begin_card(text(Text::WardrobeTitle))) {
+            ImGui::BeginDisabled(!ok);
+            if (ImGui::Button(text(Text::LoadWardrobe))) cf::load_catalog();
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(220.0f * dpi_scale_);
+            ImGui::InputText(text(Text::WardrobeFilter), wardrobe_filter_, sizeof(wardrobe_filter_));
+            if (!st.catalog.empty() && ImGui::BeginChild("wardrobe", ImVec2(0, 260.0f * dpi_scale_), true)) {
+                std::string filter = wardrobe_filter_;
+                std::transform(filter.begin(), filter.end(), filter.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                for (const auto& item : st.catalog) {
+                    if (!filter.empty()) {
+                        std::string name = item.name;
+                        std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                        if (name.find(filter) == std::string::npos) continue;
+                    }
+                    ImGui::PushID(static_cast<int>(item.hash));
+                    if (ImGui::Selectable(item.name.c_str())) cf::wear_item(item.hash);
+                    ImGui::PopID();
+                }
+            }
+            if (!st.catalog.empty()) ImGui::EndChild();
+            ImGui::EndDisabled();
+        }
+        end_card();
     }
 
     void draw_attributes() {
@@ -1299,6 +1371,7 @@ private:
             extra_toggle(Toggle::NoTrains, Text::NoTrains);
             extra_toggle(Toggle::NoBoats, Text::NoBoats);
             extra_toggle(Toggle::PedsFlee, Text::PedsFlee);
+            extra_toggle(Toggle::NoNpcs, Text::NoNpcs);
             const Text gravity[]{Text::GravityNormal, Text::GravityLow, Text::GravityVeryLow, Text::GravityNone};
             ImGui::SetNextItemWidth(240 * dpi_scale_);
             if (ImGui::BeginCombo(text(Text::Gravity), text(gravity[gravity_]))) {
@@ -1608,6 +1681,7 @@ private:
     int max_wanted_level_{5};
     std::int64_t cash_amount_{999999};
     int bank_level_{};
+    char wardrobe_filter_[64]{};
     float paint_colour_[3]{0.85f, 0.1f, 0.1f};
     float max_speed_{};
     ULONGLONG next_health_refresh_{};

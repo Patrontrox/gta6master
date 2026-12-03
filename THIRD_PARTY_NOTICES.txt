@@ -69,3 +69,7 @@ SOFTWARE.
    list_vehicle_items) and the vehicle tint native (src/vehicle_editor.cpp).
    GPL-3.0 is compatible with this project's GPL-3.0-or-later licence; see
    LICENSE for its text.
+
+Z-ROX (github.com/Shaun-Fong/Z-ROX) - GPL-3.0-or-later
+  Character switch, outfit commands, wardrobe data, "No NPCs" and the engine addresses for
+  this game build used in src/character_features.cpp and src/extra_features.cpp.

@@ -8,6 +8,7 @@
 #include "player_progress.hpp"
 #include "vehicle_spawn.hpp"
 #include "extra_features.hpp"
+#include "character_features.hpp"
 
 #include <Windows.h>
 
@@ -583,6 +584,7 @@ void tick() {
     tick_loadout();
     tick_automation();
     if (!g_stopping) extra_features::tick();
+    if (!g_stopping) character_features::tick();
     world_features::tick();
     if (g_stopping || (!g_modifiers.depletion && !g_infinite_ammo_enabled.load() &&
         !g_modifiers.original_depletion && !g_modifiers.ammo_applied)) return;
@@ -628,6 +630,7 @@ bool shutdown() {
         restore_player_modifiers();
         world_features::set_clock_freeze(false, 0, 0);
         extra_features::restore();
+        character_features::restore();
         world_features::restore_temporary_settings();
         g_cleanup_complete.store(true, std::memory_order_release);
     })) return false;
