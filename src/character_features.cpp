@@ -538,6 +538,8 @@ void learn(Ped ped) {
 }
 
 bool is_preset_piece(std::uint32_t hash);
+bool is_own_body(std::uint64_t model, std::uint32_t hash);
+void complete_base(std::uint64_t model, std::vector<Item>& base);
 
 bool start_dress(Ped ped, const std::vector<Item>& items, bool log = false) {
     if (items.empty() || g_dress) return false;
@@ -672,11 +674,13 @@ void step_strip() {
         // Read again: a piece can stay on, or another can show from under it. Up to three passes, then dress
         // the player in their own head, body and hair alone, which takes off whatever is left.
         const auto items = worn_items(ped);
+        const auto model = model_of(entity_of(ped));
         std::vector<Item> base;
         std::vector<std::uint32_t> still;
         if (items)
             for (const auto& item : *items) {
-                if (is_clothing(item.hash) || is_preset_piece(item.hash)) still.push_back(item.hash);
+                if ((is_clothing(item.hash) || is_preset_piece(item.hash)) && !is_own_body(model, item.hash))
+                    still.push_back(item.hash);
                 else base.push_back(item);
             }
         if (!still.empty() && g_strip->pass < 2) {
@@ -686,11 +690,19 @@ void step_strip() {
             return;
         }
         g_strip.reset();
+        complete_base(model, base);
         if (!base.empty()) {
-            g_base[model_of(entity_of(ped))] = base;
+            g_base[model] = base;
             save_file();
         }
-        if (!still.empty() && !base.empty() && start_dress(ped, base)) return;
+        // Dress in the base when something stayed on, or when the strip took off part of her own body.
+        bool lacking = !still.empty();
+        if (items) for (const auto& b : base) {
+            bool worn = false;
+            for (const auto& item : *items) worn = worn || item.hash == b.hash;
+            lacking = lacking || !worn;
+        }
+        if (lacking && !base.empty() && start_dress(ped, base)) return;
         game_features::report_status(Text::ClothesOff);
         return;
     }
@@ -880,9 +892,11 @@ bool take_off_all_clothes() {
         if (!items) return Text::OutfitFailed;
         remember_first(ped);
         if (!g_before_strip) g_before_strip = items;
+        const auto model = model_of(entity_of(ped));
         StripJob job;
         for (const auto& item : *items)
-            if (is_clothing(item.hash) || is_preset_piece(item.hash)) job.left.push_back(item.hash);
+            if ((is_clothing(item.hash) || is_preset_piece(item.hash)) && !is_own_body(model, item.hash))
+                job.left.push_back(item.hash);
         if (job.left.empty()) return Text::NoClothesToTakeOff;
         g_strip = std::move(job);
         return Text::ClothesComingOff;
@@ -978,9 +992,42 @@ static const std::vector<Preset>& presets() {
 }
 
 namespace {
+// A garment of some preset. Hair is never one: the presets carry Lucia's hair too, and taking it off
+// left her bald.
 bool is_preset_piece(std::uint32_t hash) {
+    if (const auto type = item_type(hash); type && *type == kItemTypeHair) return false;
     for (const auto& preset : presets()) for (const auto& piece : preset.pieces) if (piece.hash == hash) return true;
     return false;
+}
+
+// Her own head, body and hair as the game first dressed her: never taken off, always kept under an outfit.
+std::vector<Item> own_body(std::uint64_t model) {
+    std::vector<Item> body;
+    auto add_from = [&](const std::vector<Item>& items) {
+        for (const auto& item : items) {
+            if (is_clothing(item.hash) || is_preset_piece(item.hash)) continue;
+            bool have = false;
+            for (const auto& b : body) have = have || b.hash == item.hash;
+            if (!have) body.push_back(item);
+        }
+    };
+    if (const auto first = g_first_outfit.find(model); first != g_first_outfit.end()) add_from(first->second);
+    if (const auto known = g_remembered.find(model); known != g_remembered.end()) add_from(known->second);
+    return body;
+}
+
+bool is_own_body(std::uint64_t model, std::uint32_t hash) {
+    for (const auto& item : own_body(model)) if (item.hash == hash) return true;
+    return false;
+}
+
+// Adds to a base what it lacks of her own body (a base saved after hair was taken off has none).
+void complete_base(std::uint64_t model, std::vector<Item>& base) {
+    for (const auto& item : own_body(model)) {
+        bool have = false;
+        for (const auto& b : base) have = have || b.hash == item.hash;
+        if (!have) base.push_back(item);
+    }
 }
 } // namespace
 
@@ -1005,6 +1052,7 @@ bool wear_lucia_outfit(int index) {
         std::vector<Item> next;
         if (const auto base = g_base.find(model); base != g_base.end()) {
             next = base->second;
+            complete_base(model, next);
         } else {
             // Garments of any preset count as clothing even when the item registry doesn't know them,
             // or the last outfit's pieces would stay on under the new one.
@@ -1012,6 +1060,7 @@ bool wear_lucia_outfit(int index) {
             for (const auto& preset : presets()) for (const auto& piece : preset.pieces) preset_pieces.insert(piece.hash);
             for (const auto& item : *items)
                 if (!is_clothing(item.hash) && !preset_pieces.count(item.hash)) next.push_back(item);
+            complete_base(model, next);
         }
         for (const auto& piece : presets()[index].pieces) next.push_back(piece);
         gta6master_log::write(std::string("Outfit: ") + presets()[index].name + ", " + std::to_string(next.size()) +
