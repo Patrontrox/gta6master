@@ -1,3 +1,4 @@
+#include <cwchar>
 #include "native_invoker.hpp"
 #include "personal_vehicle.hpp"
 #include "logger.hpp"
@@ -25,7 +26,11 @@ namespace {
 
 constexpr DWORD kGameTimestamp = 0x6AF783D4;
 constexpr DWORD kGameImageSize = 0x0B06D000;
-constexpr std::size_t kMaxImageSearches = 400000;
+constexpr std::size_t kMaxImageSearches = 50000000;
+// The game's base survives in the process environment, so the trainer finds it again when it is loaded
+// a second time into a game that has been running for a while (its memory is then too fragmented to
+// walk reliably).
+constexpr wchar_t kBaseVariable[] = L"GTA6MASTER_GAME_BASE";
 
 struct NativeHandlerEntry {
     DWORD thread_id;
@@ -453,7 +458,22 @@ bool ready() noexcept {
 
 std::uintptr_t game_image_base() {
     std::lock_guard lock(g_game_image_mutex);
-    if (!g_game_image_base) g_game_image_base = find_game_image();
+    if (!g_game_image_base) {
+        wchar_t text[32]{};
+        if (GetEnvironmentVariableW(kBaseVariable, text, 32)) {
+            const auto cached = static_cast<std::uintptr_t>(std::wcstoull(text, nullptr, 16));
+            if (cached && matches_game_image(cached)) g_game_image_base = cached;
+        }
+    }
+    if (!g_game_image_base) {
+        g_game_image_base = find_game_image();
+        if (g_game_image_base)
+        {
+            wchar_t out[32]{};
+            swprintf(out, 32, L"%llx", static_cast<unsigned long long>(g_game_image_base));
+            SetEnvironmentVariableW(kBaseVariable, out);
+        }
+    }
     return g_game_image_base;
 }
 
