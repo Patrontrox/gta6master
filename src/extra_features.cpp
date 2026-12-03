@@ -12,6 +12,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -40,6 +41,24 @@ constexpr std::uint64_t kSetEntityVelocity = 0x91692E90E3664484;
 constexpr std::uint64_t kSetEntityVisible = 0x37B27ED0E86B4B03;
 constexpr std::uint64_t kFreezeEntityPosition = 0x294E68AB82610485;
 constexpr std::uint64_t kSetEntityHealth = 0x742054EA53D89812;
+constexpr std::uint64_t kOnlyDamagedByPlayer = 0xCF6A2BCFB8CA6797;
+constexpr std::uint64_t kSetPedGravity = 0x495269F5600BB849;
+constexpr std::uint64_t kSetPedAccuracy = 0xE2B62149851047A3;
+constexpr std::uint64_t kSimulateInputGait = 0xBDD3BCAA05F3F9C3;
+constexpr std::uint64_t kDropWeapon = 0x1AFD2C98310B39A2;
+constexpr std::uint64_t kRemoveAllAmmo = 0x14344DEBE47C3F21;
+constexpr std::uint64_t kHidePedWeapons = 0x21C39C1303337791;
+constexpr std::uint64_t kDropsWeaponsWhenDead = 0xE2E62E57B89518D3;
+constexpr std::uint64_t kSetDirtLevel = 0x116EA2F58A73CB9F;
+constexpr std::uint64_t kSetVehicleGravity = 0x588ADBCC60B33179;
+constexpr std::uint64_t kSetInteriorLight = 0x0A0EB658A09199B2;
+constexpr std::uint64_t kSetSteerBias = 0x1611B03C7B2551EE;
+constexpr std::uint64_t kStartPlayerTeleport = 0xA12259A42077DD3A;
+constexpr std::uint64_t kRandomWeather = 0x1354C38D91A58041;
+constexpr std::uint64_t kSetEntityAlpha = 0xE2618458F20896D4;
+constexpr std::uint64_t kResetEntityAlpha = 0xB88626548BB4610B;
+constexpr std::uint64_t kPlayerIndex = 0x26A8372BB81C7A4F;
+constexpr std::uint64_t kGetHeading = 0x91D0AAF83DCF226A;
 constexpr std::uint64_t kGetEntityMaxHealth = 0x92E8F3C3EA28A89F;
 constexpr std::uint64_t kIsEntityAPed = 0xD225B15A307E896E;
 constexpr std::uint64_t kGetVitalMax = 0x9B2B5774602469A3;
@@ -68,7 +87,6 @@ constexpr std::uint64_t kSetVehicleFixed = 0x562E51A9867EED7D;
 constexpr std::uint64_t kSetEngineHealth = 0x74B9AB107423A466;
 constexpr std::uint64_t kSetBodyHealth = 0x0D73985FAA33551B;
 constexpr std::uint64_t kSetPetrolTankHealth = 0x1C4136B3954D6E71;
-constexpr std::uint64_t kSetDirtLevel = 0x116EA2F58A73CB9F;
 constexpr std::uint64_t kCheatPowerIncrease = 0xAD41E5E73182066B;
 constexpr std::uint64_t kGetClockHours = 0x3D4E6E6637D30DF7;
 constexpr std::uint64_t kGetClockMinutes = 0x47DC2440B1E9DDCE;
@@ -222,6 +240,11 @@ void release(Toggle toggle, Ped ped) {
         }
         break;
     case Toggle::Alarm: if (vehicle.IsValid()) invoke<void>(kSetAlarm, vehicle, false); break;
+    case Toggle::OnlyDamagedByPlayer: invoke<void>(kOnlyDamagedByPlayer, ped, false); break;
+    case Toggle::NoGravity: invoke<void>(kSetPedGravity, ped, true); break;
+    case Toggle::KeepWeaponsWhenDead: invoke<void>(kDropsWeaponsWhenDead, ped, std::int32_t{0}, true); break;
+    case Toggle::VehicleNoGravity: if (vehicle.IsValid()) invoke<void>(kSetVehicleGravity, vehicle, true); break;
+    case Toggle::InteriorLight: if (vehicle.IsValid()) invoke<void>(kSetInteriorLight, vehicle, false); break;
     case Toggle::FullBeam: if (vehicle.IsValid()) invoke<void>(kSetFullBeam, vehicle, false); break;
     default: break;
     }
@@ -274,8 +297,80 @@ void add_unique(std::vector<Entity>& list, Entity entity) {
     list.push_back(entity);
 }
 
+// The game's own entity pools (scripthook-vi, GPL-3.0-or-later): every live ped or vehicle, not just
+// those a nearest-entity query happens to return. Scarlett build ts 0x6AF783D4.
+constexpr std::uintptr_t kPoolPeds = 0x0ABB6918, kPoolVehicles = 0x0ABBE8C8;
+constexpr std::uintptr_t kEntityToHandle = 0x002A6520;
+constexpr std::uint8_t kEntityToHandleBytes[]{0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x38, 0xC5, 0xF8,
+    0x57, 0xC0, 0x48, 0x89, 0xD6};
+constexpr float kNearbyRadius = 60.0f;
+constexpr std::size_t kPoolMax = 2048;
+
+struct PoolWalk {
+    std::uint64_t handles[kPoolMax][2];
+    std::size_t count;
+};
+
+bool pool_code_ok() noexcept {
+    static int cached = -1;
+    if (cached < 0) {
+        const auto base = native_invoker::game_image_base();
+        MEMORY_BASIC_INFORMATION info{};
+        cached = base && VirtualQuery(reinterpret_cast<void*>(base + kEntityToHandle), &info, sizeof(info)) &&
+            info.State == MEM_COMMIT &&
+            std::memcmp(reinterpret_cast<void*>(base + kEntityToHandle), kEntityToHandleBytes,
+                sizeof(kEntityToHandleBytes)) == 0 ? 1 : 0;
+    }
+    return cached == 1;
+}
+
+// No C++ objects here: SEH only.
+bool walk_pool(std::uintptr_t global, PoolWalk* out) noexcept {
+    out->count = 0;
+    const auto base = native_invoker::game_image_base();
+    __try {
+        const auto pool = *reinterpret_cast<const std::uintptr_t*>(base + global);
+        if (!pool) return false;
+        const auto items = *reinterpret_cast<const std::uint64_t*>(pool + 0x0);
+        const auto stride = *reinterpret_cast<const std::uint32_t*>(pool + 0x8);
+        const auto capacity = *reinterpret_cast<const std::uint32_t*>(pool + 0xC);
+        const auto info = *reinterpret_cast<const std::uintptr_t*>(pool + 0x28);
+        const auto need = *reinterpret_cast<const std::uint32_t*>(pool + 0x30);
+        if (!items || !stride || !info) return false;
+        const auto to_handle = reinterpret_cast<void (*)(std::uintptr_t, std::uint64_t*, int)>(base + kEntityToHandle);
+        for (std::uint32_t i = 0; i < capacity && i < 0x1FFFF && out->count < kPoolMax; ++i) {
+            if (need & ~*reinterpret_cast<const std::uint32_t*>(info + 4ull * i)) continue;
+            auto* handle = out->handles[out->count];
+            handle[0] = handle[1] = 0;
+            to_handle(static_cast<std::uintptr_t>(items + std::uint64_t{stride} * i), handle, 2);
+            if (handle[0] || handle[1]) ++out->count;
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+bool pool_entities(std::uintptr_t global, Ped ped, std::vector<Entity>& found) {
+    if (!pool_code_ok()) return false;
+    static PoolWalk walk;   // Script thread only.
+    if (!walk_pool(global, &walk)) return false;
+    const auto centre = invoke<Vector3>(kGetEntityCoords, ped, false);
+    for (std::size_t i = 0; i < walk.count; ++i) {
+        const Entity entity{walk.handles[i][0], walk.handles[i][1]};
+        if (!invoke<bool>(kDoesEntityExist, entity)) continue;
+        const auto at = invoke<Vector3>(kGetEntityCoords, entity, false);
+        const float dx = at.x - centre.x, dy = at.y - centre.y, dz = at.z - centre.z;
+        if (dx * dx + dy * dy + dz * dz <= kNearbyRadius * kNearbyRadius) add_unique(found, entity);
+    }
+    return true;
+}
+
 std::vector<Entity> nearby_vehicles(Ped ped, bool include_own) {
     std::vector<Entity> found;
+    if (pool_entities(kPoolVehicles, ped, found)) {
+        const auto own = vehicle_of(ped);
+        if (!include_own) std::erase(found, own);
+        return found;
+    }
     const auto own = vehicle_of(ped);
     sample_grid(invoke<Vector3>(kGetEntityCoords, ped, false), [&](Vector3 point) {
         const auto vehicle = invoke<Entity>(kGetClosestVehicle, point, kGridRadius, std::uint32_t{0}, std::int32_t{70});
@@ -288,6 +383,10 @@ std::vector<Entity> nearby_vehicles(Ped ped, bool include_own) {
 std::vector<Entity> nearby_peds(Ped ped) {
     std::vector<Entity> found;
     const auto other = invoke<Ped>(kSecondaryPlayerPed);
+    if (pool_entities(kPoolPeds, ped, found)) {
+        std::erase_if(found, [&](const Entity& e) { return e == ped || e == other || invoke<bool>(kIsPedAPlayer, e); });
+        return found;
+    }
     sample_grid(invoke<Vector3>(kGetEntityCoords, ped, false), [&](Vector3 point) {
         alignas(16) Entity out{};
         if (!invoke<bool>(kGetClosestPed, point, kGridRadius, true, true, reinterpret_cast<std::uint64_t>(&out),
@@ -429,6 +528,25 @@ Text perform(Action action) {
         // Types 0 and 1 are the two the game's scripts charge.
         for (std::int32_t type = 0; type < 2; ++type) invoke<void>(kChargeSpecialAbility, ped, type, 1.0f, false, false);
         return Text::ExtraDone;
+    case Action::Suicide:
+        invoke<void>(kSetEntityHealth, ped, std::int32_t{0}, Entity{}, false, false);
+        return Text::ExtraDone;
+    case Action::DropWeapon:
+        invoke<Entity>(kDropWeapon, ped, true, std::int32_t{0}, false, false);
+        return Text::ExtraDone;
+    case Action::RemoveAllAmmo:
+        invoke<void>(kRemoveAllAmmo, ped);
+        return Text::ExtraDone;
+    case Action::HideWeapons:
+        invoke<void>(kHidePedWeapons, ped, std::int32_t{2}, true);
+        return Text::ExtraDone;
+    case Action::WashVehicle:
+        if (need_vehicle()) return Text::VehicleRequired;
+        invoke<void>(kSetDirtLevel, vehicle, 0.0f);
+        return Text::ExtraDone;
+    case Action::RandomWeather:
+        invoke<void>(kRandomWeather, false, false);
+        return Text::ExtraDone;
     case Action::CleanPlayer:
         invoke<void>(kClearPedBloodDamage, ped);
         invoke<void>(kClearPedWetness, ped);
@@ -555,6 +673,50 @@ bool set_max_speed(float kmh) {
     });
 }
 
+bool set_accuracy(int percent) {
+    if (!available()) return false;
+    return game_features::queue_action(Text::ActionQueued, [percent] {
+        const auto ped = player();
+        if (!ped.IsValid()) return Text::LocalPlayerNotReady;
+        invoke<void>(kSetPedAccuracy, ped, std::int32_t{std::clamp(percent, 0, 100)});
+        return Text::ExtraDone;
+    });
+}
+
+bool set_opacity(int alpha) {
+    if (!available()) return false;
+    return game_features::queue_action(Text::ActionQueued, [alpha] {
+        const auto ped = player();
+        if (!ped.IsValid()) return Text::LocalPlayerNotReady;
+        if (alpha >= 255) invoke<void>(kResetEntityAlpha, ped);
+        else invoke<void>(kSetEntityAlpha, ped, std::int32_t{std::clamp(alpha, 0, 255)}, false);
+        return Text::ExtraDone;
+    });
+}
+
+bool set_steer_bias(float bias) {
+    if (!available()) return false;
+    return game_features::queue_action(Text::ActionQueued, [bias] {
+        const auto ped = player();
+        if (!ped.IsValid()) return Text::LocalPlayerNotReady;
+        const auto vehicle = vehicle_of(ped);
+        if (!vehicle.IsValid()) return Text::VehicleRequired;
+        invoke<void>(kSetSteerBias, vehicle, std::clamp(bias, -1.0f, 1.0f));
+        return Text::ExtraDone;
+    });
+}
+
+bool teleport_loading_area(float x, float y, float z) {
+    if (!available() || !find_handler(kStartPlayerTeleport)) return false;
+    return game_features::queue_action(Text::ActionQueued, [x, y, z] {
+        const auto ped = player();
+        if (!ped.IsValid()) return Text::LocalPlayerNotReady;
+        invoke<void>(kStartPlayerTeleport, invoke<std::int32_t>(kPlayerIndex), Vector3{x, y, z},
+            invoke<float>(kGetHeading, ped), false, false, false, false, false, false);
+        return Text::ExtraDone;
+    });
+}
+
 std::optional<Readout> readout() noexcept {
     std::lock_guard lock(g_readout_mutex);
     return g_readout;
@@ -646,7 +808,14 @@ void tick() {
         invoke<void>(kSetMaxTimeInWater, ped, 100000.0f);
     }
     if (on(Toggle::NoCollision)) invoke<void>(kSetEntityCollision, ped, false, false, false);
+    if (on(Toggle::OnlyDamagedByPlayer)) invoke<void>(kOnlyDamagedByPlayer, ped, true);
+    if (on(Toggle::NoGravity)) invoke<void>(kSetPedGravity, ped, false);
+    if (on(Toggle::AutoWalk))
+        invoke<void>(kSimulateInputGait, invoke<std::int32_t>(kPlayerIndex), 1.0f, std::int32_t{1000}, 0.0f, false, false);
+    if (on(Toggle::KeepWeaponsWhenDead)) invoke<void>(kDropsWeaponsWhenDead, ped, std::int32_t{0}, false);
     if (vehicle.IsValid()) {
+        if (on(Toggle::VehicleNoGravity)) invoke<void>(kSetVehicleGravity, vehicle, false);
+        if (on(Toggle::InteriorLight)) invoke<void>(kSetInteriorLight, vehicle, true);
         if (on(Toggle::Handbrake)) invoke<void>(kSetHandbrake, vehicle, true);
         if (on(Toggle::Burnout)) invoke<void>(kSetBurnout, vehicle, true);
         if (on(Toggle::HazardLights)) {

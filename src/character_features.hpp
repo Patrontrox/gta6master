@@ -42,6 +42,7 @@ bool available() noexcept;
 bool play_as(Character character);
 bool mandy_with_lucia_clothes();   // Plays as Mandy dressed in what Lucia wears (or last wore).
 bool back_to_yourself();
+bool clone_player();               // A copy of the player beside them, dressed alike.
 
 bool refresh_clothes();
 bool take_off(std::uint32_t hash);

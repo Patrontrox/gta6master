@@ -55,6 +55,7 @@ The translation catalog stores both languages for each built-in string. Keep for
 - **From Kaxus Menu / vice-runtime** ([vice-runtime](https://github.com/zzeerrzz/vice-runtime), GPL-3.0): vehicle parts editor (lists the parts the vehicle allows, install or remove each) and RGB paint. Experimental, not yet confirmed in game.
 - **From Z-ROX** ([Z-ROX](https://github.com/Shaun-Fong/Z-ROX), GPL-3.0): play as Jason, Lucia or Mandy; Mandy's face with Lucia's clothes (switchable any time); clothes list, take off one or all, put back; 5 outfit slots; full wardrobe built from the game's item registry; "No NPCs". Experimental, not yet confirmed in game.
 - **From scripthook-vi / FRO Trainer** ([scripthook-vi](https://github.com/modpapi/scripthook-vi), GPL-3.0; FRO, MIT): script VM caller and "Make this Jason's personal vehicle" through the story vehicle service (Jason only). Experimental, not yet confirmed in game.
+- **From scripthook-vi** (GPL-3.0): real entity-pool walk for the "around you" actions, only damaged by the player, no gravity, auto-walk, accuracy, opacity, drop weapon, remove all ammo, hide weapons, keep weapons when dead, suicide, interior light, vehicle without gravity, wash, steering bias, random weather, the game's own area-loading teleport, a clone of the player; and the fix that VI headings are radians.
 
 These additions compile but have not yet been verified in-game.
 

@@ -18,6 +18,8 @@ enum class Toggle {
     Handbrake, Burnout, HazardLights, Alarm, FullBeam,
     // From Z-ROX (GPL-3.0-or-later).
     NoNpcs,
+    // From scripthook-vi (GPL-3.0-or-later).
+    OnlyDamagedByPlayer, NoGravity, AutoWalk, KeepWeaponsWhenDead, VehicleNoGravity, InteriorLight,
     Count
 };
 
@@ -32,6 +34,8 @@ enum class Action {
     ChargeAbility, CleanPlayer, ExtinguishPlayer,
     BurstTyres, FlipUpright, BreakDoors,
     KillNearbyPeds, StopNearbyPeds, ExplodeNearbyVehicles, RepairNearbyVehicles, LaunchNearbyVehicles, StopFires,
+    // From scripthook-vi.
+    Suicide, DropWeapon, RemoveAllAmmo, HideWeapons, WashVehicle, RandomWeather,
     Count
 };
 
@@ -48,6 +52,10 @@ bool set_gravity(int level);                         // 0 normal .. 3 none
 bool set_rain(float level);
 bool set_wind(float speed);
 bool set_max_speed(float kmh);                       // 0 = no limit
+bool set_accuracy(int percent);
+bool set_opacity(int alpha);                         // 255 = normal
+bool set_steer_bias(float bias);                     // -1 .. 1
+bool teleport_loading_area(float x, float y, float z);   // The game's own teleport: streams the area in first.
 
 struct Readout {
     float x{}, y{}, z{};

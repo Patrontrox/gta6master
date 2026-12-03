@@ -1138,8 +1138,8 @@ bool teleport_forward(float distance) {
         if (!std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z) ||
             !std::isfinite(heading)) return Text::ActionFailed;
         remember_position(entity);
-        // RAGE heading: 0 faces +Y, increasing counter-clockwise.
-        const float radians = heading * 3.14159265f / 180.0f;
+        // VI heading is in radians (getter folds atan2 into [0, 2pi), per scripthook-vi): 0 faces +Y.
+        const float radians = heading;
         const trainer_features::Vector3 target{position.x - std::sin(radians) * distance,
             position.y + std::cos(radians) * distance, position.z + 0.5f};
         return trainer_features::begin_teleport(ped, entity, target, heading, false);

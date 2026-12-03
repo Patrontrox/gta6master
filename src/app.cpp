@@ -382,6 +382,10 @@ private:
             game_features::teleport_to_location({"", destination_coordinates_[0], destination_coordinates_[1],
                 destination_coordinates_[2], destination_heading_});
         }
+        ImGui::SameLine();
+        if (ImGui::Button(text(Text::TeleportLoadArea)))
+            extra_features::teleport_loading_area(destination_coordinates_[0], destination_coordinates_[1],
+                destination_coordinates_[2]);
         ImGui::EndDisabled();
         ImGui::SeparatorText(text(Text::SavedLocations));
         ImGui::InputText(text(Text::LocationName), location_name_, sizeof(location_name_));
@@ -852,6 +856,20 @@ private:
             extra_button(Action::ChargeAbility, Text::ChargeAbility, 2, i++);
             extra_button(Action::CleanPlayer, Text::CleanPlayer, 2, i++);
             extra_button(Action::ExtinguishPlayer, Text::ExtinguishPlayer, 2, i++);
+            extra_button(Action::DropWeapon, Text::DropWeapon, 2, i++);
+            extra_button(Action::RemoveAllAmmo, Text::RemoveAllAmmo, 2, i++);
+            extra_button(Action::HideWeapons, Text::HideWeapons, 2, i++);
+            extra_button(Action::Suicide, Text::Suicide, 2, i++);
+            extra_toggle(Toggle::OnlyDamagedByPlayer, Text::OnlyDamagedByPlayer);
+            extra_toggle(Toggle::NoGravity, Text::PlayerNoGravity);
+            extra_toggle(Toggle::AutoWalk, Text::AutoWalk);
+            extra_toggle(Toggle::KeepWeaponsWhenDead, Text::KeepWeaponsWhenDead);
+            ImGui::SetNextItemWidth(240 * dpi_scale_);
+            ImGui::SliderInt(text(Text::Accuracy), &accuracy_, 0, 100);
+            if (ImGui::IsItemDeactivatedAfterEdit()) extra_features::set_accuracy(accuracy_);
+            ImGui::SetNextItemWidth(240 * dpi_scale_);
+            ImGui::SliderInt(text(Text::Opacity), &opacity_, 0, 255);
+            if (ImGui::IsItemDeactivatedAfterEdit()) extra_features::set_opacity(opacity_);
             extra_toggle(Toggle::KeepAbilityCharged, Text::KeepAbilityCharged);
             extra_toggle(Toggle::UnlimitedBreath, Text::UnlimitedBreath);
             extra_toggle(Toggle::NoCollision, Text::NoCollision);
@@ -931,6 +949,7 @@ private:
             if (grid_button(text(Text::PlayMandy), 3, i++, ok)) cf::play_as(cf::Character::Mandy);
             if (grid_button(text(Text::MandyLuciaClothes), 2, 0, ok)) cf::mandy_with_lucia_clothes();
             if (grid_button(text(Text::BackToYourself), 2, 1, ok && st.swapped)) cf::back_to_yourself();
+            if (grid_button(text(Text::ClonePlayer), 1, 0, ok)) cf::clone_player();
         }
         end_card();
         if (begin_card(text(Text::ClothesTitle))) {
@@ -1191,6 +1210,13 @@ private:
             extra_toggle(extra_features::Toggle::HazardLights, Text::HazardLights);
             extra_toggle(extra_features::Toggle::Alarm, Text::VehicleAlarm);
             extra_toggle(extra_features::Toggle::FullBeam, Text::FullBeam);
+            extra_toggle(extra_features::Toggle::InteriorLight, Text::InteriorLight);
+            extra_toggle(extra_features::Toggle::VehicleNoGravity, Text::VehicleNoGravity);
+            if (grid_button(text(Text::WashVehicle), 1, 0, extra_features::available()))
+                extra_features::run(extra_features::Action::WashVehicle);
+            ImGui::SetNextItemWidth(240 * dpi_scale_);
+            ImGui::SliderFloat(text(Text::SteerBias), &steer_bias_, -1.0f, 1.0f, "%.2f");
+            if (ImGui::IsItemDeactivatedAfterEdit()) extra_features::set_steer_bias(steer_bias_);
             ImGui::SetNextItemWidth(240 * dpi_scale_);
             ImGui::SliderFloat(text(Text::MaxSpeed), &max_speed_, 0.0f, 500.0f, "%.0f");
             ImGui::BeginDisabled(!extra_features::available());
@@ -1398,6 +1424,7 @@ private:
             ImGui::EndDisabled();
             int i = 0;
             extra_button(Action::ClearWeatherPersist, Text::ClearWeatherPersist, 3, i++);
+            extra_button(Action::RandomWeather, Text::RandomWeather, 3, i++);
             extra_button(Action::ClearArea, Text::ClearArea, 3, i++);
             extra_button(Action::ExplosionAhead, Text::ExplosionAhead, 3, i++);
         }
@@ -1688,6 +1715,9 @@ private:
     char wardrobe_filter_[64]{};
     float paint_colour_[3]{0.85f, 0.1f, 0.1f};
     float max_speed_{};
+    int accuracy_{100};
+    int opacity_{255};
+    float steer_bias_{};
     ULONGLONG next_health_refresh_{};
     ULONGLONG next_world_refresh_{};
     ULONGLONG next_location_load_{};

@@ -245,12 +245,12 @@ std::uintptr_t create_ped_raw(std::uint8_t* params, std::uint32_t id, const floa
     return ped;
 }
 
-std::uintptr_t create_ped(std::uint32_t id, Vector3 at, float heading_degrees) noexcept {
+std::uintptr_t create_ped(std::uint32_t id, Vector3 at, float heading) noexcept {
     struct alignas(32) Block { std::uint8_t bytes[kParamsSize]; };
     struct alignas(32) Matrix { float m[16]; };
     static Block params;   // Script thread only.
     std::memset(&params, 0, sizeof(params));
-    const float h = heading_degrees * 3.14159265f / 180.0f;
+    const float h = heading;   // Radians: the game's heading natives use radians (scripthook-vi).
     const float s = std::sin(h), c = std::cos(h);
     const Matrix matrix{{c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, at.x, at.y, at.z, 0}};
     return create_ped_raw(params.bytes, id, matrix.m);
@@ -411,6 +411,14 @@ State g_state;
 std::optional<SwitchJob> g_switch;
 std::optional<DressJob> g_dress;
 std::optional<StripJob> g_strip;
+
+struct CloneJob {
+    std::uint32_t id{};
+    std::uint16_t request{};
+    ULONGLONG started{};
+    std::vector<Item> dress;
+};
+std::optional<CloneJob> g_clone;
 Entity g_original;    // The player's own ped while playing as another.
 Entity g_current;     // The ped made for the current character.
 std::optional<std::vector<Item>> g_before_strip;
@@ -559,7 +567,7 @@ Text finish_switch(SwitchJob& job) {
     if (!old_ptr) return Text::LocalPlayerNotReady;
     const auto position = invoke<Vector3>(kGetEntityCoords, ped, false);
     const float heading = invoke<float>(kGetEntityHeading, ped);
-    const float rad = heading * 3.14159265f / 180.0f;
+    const float rad = heading;   // Radians.
     const Vector3 side{position.x + std::cos(rad) * kSide, position.y + std::sin(rad) * kSide, position.z};
     const auto made = create_ped(job.id, side, heading);
     if (!made) return Text::CharacterFailed;
@@ -624,6 +632,35 @@ void step_strip() {
     invoke<void>(kPedStripItem, ped, g_strip->left.back());
     g_strip->left.pop_back();
     g_strip->next = GetTickCount64() + 250;
+}
+
+// A copy of the player: same model, dressed in what the player wears, beside them (scripthook-vi's
+// "clone", built on Z-ROX's ped creation).
+void step_clone() {
+    if (!g_clone) return;
+    auto& job = *g_clone;
+    if (!model_loaded(job.id)) {
+        if (GetTickCount64() - job.started < kTimeout) return;
+        release_model(job.request);
+        g_clone.reset();
+        game_features::report_status(Text::CharacterFailed);
+        return;
+    }
+    const auto ped = player();
+    Text result = Text::CharacterFailed;
+    if (ped.IsValid()) {
+        const auto position = invoke<Vector3>(kGetEntityCoords, ped, false);
+        const float heading = invoke<float>(kGetEntityHeading, ped);
+        const Vector3 ahead{position.x - std::sin(heading) * 2.0f, position.y + std::cos(heading) * 2.0f, position.z};
+        if (const auto made = create_ped(job.id, ahead, heading)) {
+            const auto handle = handle_of(made);
+            if (handle.IsValid() && !job.dress.empty()) start_dress(handle, job.dress);
+            result = Text::CloneMade;
+        }
+    }
+    release_model(job.request);
+    g_clone.reset();
+    game_features::report_status(result);
 }
 
 bool begin_switch(std::uint64_t model, std::vector<Item> dress, bool mandy_as_lucia) {
@@ -812,6 +849,21 @@ bool load_catalog() {
     });
 }
 
+bool clone_player() {
+    return queue([] {
+        if (g_clone) return Text::CharacterFailed;
+        const auto info = lookup_model(model_of(local_ped()));
+        if (!info || info->kind != 6) return Text::CharacterFailed;
+        CloneJob job;
+        job.id = info->id;
+        job.started = GetTickCount64();
+        if (const auto items = worn_items(player())) job.dress = *items;
+        if (!model_loaded(info->id)) job.request = request_model(info->id);
+        g_clone = std::move(job);
+        return Text::CharacterLoading;
+    });
+}
+
 bool wear_item(std::uint32_t hash) {
     return queue([hash] {
         const auto ped = player();
@@ -839,6 +891,7 @@ void tick() {
     step_switch();
     step_dress();
     step_strip();
+    step_clone();
     const auto now = GetTickCount64();
     if (now >= g_next_learn) {
         g_next_learn = now + 3000;
@@ -851,6 +904,8 @@ void tick() {
 }
 
 void restore() {
+    if (g_clone) release_model(g_clone->request);
+    g_clone.reset();
     g_switch.reset();
     g_strip.reset();
     if (g_dress) {
