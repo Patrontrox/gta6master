@@ -527,7 +527,9 @@ bool start_dress(Ped ped, const std::vector<Item>& items) {
     if (items.empty() || g_dress) return false;
     const auto handle = outfit_new();
     if (!handle) return false;
-    for (const auto& item : items) invoke<bool>(kOutfitAddItem, *handle, item.hash | (std::uint64_t{item.variant} << 32));
+    for (const auto& item : items)
+        if (!invoke<bool>(kOutfitAddItem, *handle, item.hash | (std::uint64_t{item.variant} << 32)) && item.variant)
+            invoke<bool>(kOutfitAddItem, *handle, std::uint64_t{item.hash});
     if (!outfit_request(*handle)) {
         outfit_release(*handle);
         return false;
@@ -861,6 +863,40 @@ bool clone_player() {
         if (!model_loaded(info->id)) job.request = request_model(info->id);
         g_clone = std::move(job);
         return Text::CharacterLoading;
+    });
+}
+
+struct Preset {
+    const char* name;
+    std::vector<Item> pieces;
+};
+static const std::vector<Preset>& presets() {
+    static const std::vector<Preset> list{
+#include "lucia_outfits.inc"
+    };
+    return list;
+}
+
+std::vector<std::string> lucia_outfit_names() {
+    std::vector<std::string> names;
+    for (const auto& preset : presets()) names.emplace_back(preset.name);
+    return names;
+}
+
+bool wear_lucia_outfit(int index) {
+    if (index < 0 || index >= static_cast<int>(presets().size())) return false;
+    return queue([index] {
+        const auto ped = player();
+        if (!ped.IsValid()) return Text::LocalPlayerNotReady;
+        const auto model = model_of(entity_of(ped));
+        if (model != kModels[1] && model != kModels[2]) return Text::OutfitLuciaOnly;   // Lucia, or the Mandy look
+        const auto items = worn_items(ped);
+        if (!items) return Text::OutfitFailed;
+        // Her own head, body and hair, then the outfit's garments.
+        std::vector<Item> next;
+        for (const auto& item : *items) if (!is_clothing(item.hash)) next.push_back(item);
+        for (const auto& piece : presets()[index].pieces) next.push_back(piece);
+        return start_dress(ped, next) ? Text::OutfitApplying : Text::OutfitFailed;
     });
 }
 

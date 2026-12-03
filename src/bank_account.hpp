@@ -15,6 +15,7 @@ inline constexpr std::uint64_t kLimits[]{15000, 100000, 500000, 2000000};
 bool available() noexcept;
 bool refresh();                 // Reads the balance on the game thread.
 bool fill(int level);           // Tops the account up to kLimits[level].
-std::optional<std::uint64_t> balance() noexcept;   // Last balance read, if any.
+std::optional<std::uint64_t> balance() noexcept;
+bool fill_consumables();       // Raises the consumables Jason and Lucia carry to the most the game allows.   // Last balance read, if any.
 
 } // namespace bank_account

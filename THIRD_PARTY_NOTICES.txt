@@ -76,3 +76,7 @@ Z-ROX (github.com/Shaun-Fong/Z-ROX) - GPL-3.0-or-later
 
 scripthook-vi (github.com/modpapi/scripthook-vi) - GPL-3.0-or-later
   Script runtime layout and the script_call caller used in src/personal_vehicle.cpp.
+
+Save Garage (github.com/NotHGM/save-garage) - GPL-3.0-or-later
+  Lucia's saved outfits (src/lucia_outfits.inc) and the consumable items and their most-carried
+  amounts used in src/bank_account.cpp.

@@ -926,6 +926,8 @@ private:
             if (ImGui::Button(text(Text::BankFill))) bank_account::fill(bank_level_);
             ImGui::SameLine();
             if (ImGui::Button(text(Text::BankReadBalance))) bank_account::refresh();
+            if (ImGui::Button(text(Text::ConsumablesFill))) bank_account::fill_consumables();
+            hint(text(Text::ConsumablesHelp));
             ImGui::EndDisabled();
             if (const auto balance = bank_account::balance()) {
                 char line[96]{};
@@ -979,6 +981,12 @@ private:
                 ImGui::PopID();
             }
             ImGui::EndDisabled();
+        }
+        end_card();
+        if (begin_card(text(Text::LuciaOutfits))) {
+            static const auto names = cf::lucia_outfit_names();
+            for (int index = 0; index < static_cast<int>(names.size()); ++index)
+                if (grid_button(names[index].c_str(), 3, index, ok)) cf::wear_lucia_outfit(index);
         }
         end_card();
         if (begin_card(text(Text::WardrobeTitle))) {

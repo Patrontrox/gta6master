@@ -199,7 +199,75 @@ Text do_fill(std::uintptr_t base, std::uint64_t limit) {
     return Text::BankFilled;
 }
 
+// Consumables (from Save Garage, github.com/NotHGM/save-garage, GPL-3.0-or-later): each one a character
+// carries is an item at slot "slotid_pocket" under that character's row ("slotid_character_0" is Lucia,
+// "_1" Jason) in the shared item map. A carried one is raised to the most the game itself has been seen
+// to write; one the character doesn't carry has no item and is left alone.
+struct Consumable {
+    const char* name;
+    std::uint32_t most;
+};
+constexpr Consumable kConsumables[]{
+    {"consumable_pocket_bullshark_001", 3}, {"consumable_pocket_pills_001", 5},
+    {"consumable_pocket_cigarettes_001", 40}, {"consumable_pocket_cigars_001", 3},
+    {"consumable_pocket_vape_001", 2}, {"consumable_pocket_weed_420", 1},
+    {"consumable_pocket_manifestick_001", 5}, {"consumable_pocket_manifestick_002", 5}};
+
+Text do_fill_consumables(std::uintptr_t base) {
+    std::uint64_t manager{};
+    if (!read(base + kManagerRva, manager) || !manager) return Text::ConsumablesNone;
+    const auto inventory = find_inventory(static_cast<std::uintptr_t>(manager), kJason);
+    std::uint64_t items{}, groups{};
+    std::uint32_t count{};
+    if (!inventory || !read(inventory + 0x10, items) || !read(static_cast<std::uintptr_t>(items) + 0x60, count) ||
+        !read(static_cast<std::uintptr_t>(items) + 0x68, groups) || !count || count > kMaxGroups)
+        return Text::ConsumablesNone;
+    const auto pocket = joaat("slotid_pocket");
+    const auto lucia = joaat("slotid_character_0"), jason = joaat("slotid_character_1");
+    constexpr std::size_t slot = 24, group_size = 16 + 16 * slot;
+    std::uint8_t group[group_size];
+    int raised = 0, carried = 0;
+    for (std::uint32_t i = 0; i < count; ++i) {
+        if (process_memory::read(static_cast<std::uintptr_t>(groups) + i * group_size,
+                {reinterpret_cast<char*>(group), group_size})) return Text::ConsumablesNone;
+        for (int s = 0; s < 16; ++s) {
+            if (group[s] & 0x80) continue;
+            std::uint64_t item{}, definition{}, parent{};
+            std::memcpy(&item, group + 16 + s * slot + 16, 8);
+            std::uint32_t name{}, item_slot{}, parent_slot{}, amount{};
+            if (!read(static_cast<std::uintptr_t>(item) + 0x38, definition) ||
+                !read(static_cast<std::uintptr_t>(definition) + 0x08, name)) continue;
+            const Consumable* wanted = nullptr;
+            for (const auto& c : kConsumables) if (joaat(c.name) == name) wanted = &c;
+            if (!wanted || !read(static_cast<std::uintptr_t>(item) + 0x40, item_slot) || item_slot != pocket ||
+                !read(static_cast<std::uintptr_t>(item) + 0x30, parent) || !parent ||
+                !read(static_cast<std::uintptr_t>(parent) + 0x40, parent_slot) ||
+                (parent_slot != lucia && parent_slot != jason) ||
+                !read(static_cast<std::uintptr_t>(item) + 0x18, amount) || amount == 0)
+                continue;
+            ++carried;
+            if (amount >= wanted->most) continue;
+            const auto at = static_cast<std::uintptr_t>(item) + 0x18;
+            const std::uint32_t value = wanted->most;
+            if (process_memory::write(at, {reinterpret_cast<const char*>(&value), sizeof(value)})) continue;
+            std::uint32_t check{};
+            if (read(at, check) && check == value) {
+                ++raised;
+                gta6master_log::write(std::string("Consumables: ") + wanted->name + " " + std::to_string(amount) +
+                    " -> " + std::to_string(value) + (parent_slot == lucia ? " (Lucia)." : " (Jason)."));
+            }
+        }
+    }
+    if (!carried) return Text::ConsumablesNone;
+    return raised ? Text::ConsumablesFilled : Text::ConsumablesAlreadyFull;
+}
+
 } // namespace
+
+bool fill_consumables() {
+    return queue([](std::uintptr_t base) { return do_fill_consumables(base); });
+}
+
 
 bool available() noexcept {
     return native_invoker::ready() && native_invoker::game_image_base() != 0;
