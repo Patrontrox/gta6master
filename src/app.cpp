@@ -960,6 +960,9 @@ private:
             if (grid_button(text(Text::ReadClothes), 3, i++, ok)) cf::refresh_clothes();
             if (grid_button(text(Text::TakeOffAll), 3, i++, ok)) cf::take_off_all_clothes();
             if (grid_button(text(Text::PutBack), 3, i++, ok)) cf::put_clothes_back();
+            ImGui::PushID("clothes_restore");
+            if (ImGui::Button(text(Text::RestoreFirstOutfit), ImVec2(-1, 0)) && ok) cf::restore_first_outfit();
+            ImGui::PopID();
             ImGui::BeginDisabled(!ok);
             for (const auto& item : st.worn) {
                 if (!item.clothing) continue;
@@ -985,6 +988,8 @@ private:
         }
         end_card();
         if (begin_card(text(Text::LuciaOutfits))) {
+            if (ImGui::Button(text(Text::RestoreFirstOutfit), ImVec2(-1, 0)) && ok) cf::restore_first_outfit();
+            hint(text(Text::RestoreFirstOutfitHelp));
             static const auto names = cf::lucia_outfit_names();
             for (int index = 0; index < static_cast<int>(names.size()); ++index)
                 if (grid_button(names[index].c_str(), 3, index, ok)) cf::wear_lucia_outfit(index);

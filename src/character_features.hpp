@@ -48,6 +48,7 @@ bool refresh_clothes();
 bool take_off(std::uint32_t hash);
 bool take_off_all_clothes();
 bool put_clothes_back();
+bool restore_first_outfit();       // What the character wore before the trainer first changed it.
 bool save_outfit(int slot);
 bool wear_outfit(int slot);
 

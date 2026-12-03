@@ -594,3 +594,5 @@ MESSAGE(ConsumablesFilled, "Consumables filled.", "消耗品已补满。", "Cons
 MESSAGE(ConsumablesAlreadyFull, "Consumables already at the most.", "消耗品已达上限。", "Los consumibles ya están al máximo.")
 MESSAGE(ConsumablesNone, "No carried consumables found.", "未找到携带的消耗品。", "No se encontraron consumibles.")
 MESSAGE(HideWeaponsWhenUnarmed, "Hide weapons when unarmed (hand chosen in the wheel)", "空手时隐藏武器（轮盘选择空手）", "Esconder las armas al elegir la mano en la rueda")
+MESSAGE(RestoreFirstOutfit, "Back to the clothes I wore before", "恢复修改前的服装", "Recuperar la ropa que llevaba antes")
+MESSAGE(RestoreFirstOutfitHelp, "Puts back what this character wore before the trainer first changed their clothes (kept even after restarting the game).", "恢复训练器首次更改前该角色所穿的服装（重启游戏后仍保留）。", "Vuelve a poner lo que llevaba este personaje antes de que el trainer le cambiara la ropa por primera vez (se guarda aunque reinicies el juego).")

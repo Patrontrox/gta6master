@@ -404,6 +404,7 @@ struct SwitchJob {
 struct StripJob {
     std::vector<std::uint32_t> left;
     ULONGLONG next{};
+    int pass{};
 };
 
 std::mutex g_mutex;   // Guards g_state.
@@ -422,6 +423,7 @@ std::optional<CloneJob> g_clone;
 Entity g_original;    // The player's own ped while playing as another.
 Entity g_current;     // The ped made for the current character.
 std::optional<std::vector<Item>> g_before_strip;
+std::map<std::uint64_t, std::vector<Item>> g_first_outfit;   // What each character wore before the trainer changed it.
 std::map<std::uint64_t, std::vector<Item>> g_remembered;   // Outfit per model.
 std::vector<std::vector<Item>> g_slots(kOutfitSlots);
 bool g_loaded_file{};
@@ -472,6 +474,10 @@ void save_file() {
     }
     for (int slot = 0; slot < kOutfitSlots; ++slot)
         if (!g_slots[slot].empty()) out << "slot " << slot << '=' << items_text(g_slots[slot]) << '\n';
+    for (const auto& [model, items] : g_first_outfit) {
+        std::snprintf(key, sizeof(key), "first %016llX=", static_cast<unsigned long long>(model));
+        out << key << items_text(items) << '\n';
+    }
 }
 
 void load_file() {
@@ -486,6 +492,7 @@ void load_file() {
         const auto items = parse_items(line.substr(equals + 1));
         try {
             if (key.rfind("model ", 0) == 0) g_remembered[std::stoull(key.substr(6), nullptr, 16)] = items;
+            else if (key.rfind("first ", 0) == 0) g_first_outfit[std::stoull(key.substr(6), nullptr, 16)] = items;
             else if (key.rfind("slot ", 0) == 0) {
                 const int slot = std::stoi(key.substr(5));
                 if (slot >= 0 && slot < kOutfitSlots) g_slots[slot] = items;
@@ -512,6 +519,7 @@ void learn(Ped ped) {
     if (!ped.IsValid() || !invoke<bool>(kDoesEntityExist, ped)) return;
     const auto model = model_of(entity_of(ped));
     if (std::find(std::begin(kModels), std::end(kModels), model) == std::end(kModels)) return;
+    if (g_first_outfit.count(model)) return;   // Dressed by the trainer: keep the outfit learnt before that.
     const auto items = worn_items(ped);
     if (!items || !has_clothing(*items)) return;
     auto& known = g_remembered[model];
@@ -625,8 +633,29 @@ void step_switch() {
 void step_strip() {
     if (!g_strip || GetTickCount64() < g_strip->next) return;
     const auto ped = player();
-    if (!ped.IsValid() || g_strip->left.empty()) {
+    if (!ped.IsValid()) {
         g_strip.reset();
+        return;
+    }
+    if (g_strip->left.empty()) {
+        // Read again: a piece can stay on, or another can show from under it. Up to three passes, then dress
+        // the player in their own head, body and hair alone, which takes off whatever is left.
+        const auto items = worn_items(ped);
+        std::vector<Item> base;
+        std::vector<std::uint32_t> still;
+        if (items)
+            for (const auto& item : *items) {
+                if (is_clothing(item.hash)) still.push_back(item.hash);
+                else base.push_back(item);
+            }
+        if (!still.empty() && g_strip->pass < 2) {
+            ++g_strip->pass;
+            g_strip->left = std::move(still);
+            g_strip->next = GetTickCount64() + 250;
+            return;
+        }
+        g_strip.reset();
+        if (!still.empty() && !base.empty() && start_dress(ped, base)) return;
         game_features::report_status(Text::ClothesOff);
         return;
     }
@@ -765,10 +794,41 @@ bool back_to_yourself() { return queue([] { return do_back(); }); }
 
 bool refresh_clothes() { return queue([] { return read_clothes(); }); }
 
+namespace {
+// Keeps what the character wore before the trainer first changed their clothes (kept across sessions).
+void remember_first(Ped ped) {
+    load_file();
+    const auto model = model_of(entity_of(ped));
+    if (!model || g_first_outfit.count(model)) return;
+    const auto items = worn_items(ped);
+    if (!items || items->empty()) return;
+    g_first_outfit[model] = *items;
+    save_file();
+}
+} // namespace
+
+bool restore_first_outfit() {
+    return queue([] {
+        load_file();
+        const auto ped = player();
+        if (!ped.IsValid()) return Text::LocalPlayerNotReady;
+        const auto model = model_of(entity_of(ped));
+        const auto first = g_first_outfit.find(model);
+        if (first == g_first_outfit.end()) return Text::NothingToPutBack;
+        const auto items = first->second;
+        if (!start_dress(ped, items)) return Text::OutfitFailed;
+        g_first_outfit.erase(first);
+        g_before_strip.reset();
+        save_file();
+        return Text::OutfitApplying;
+    });
+}
+
 bool take_off(std::uint32_t hash) {
     return queue([hash] {
         const auto ped = player();
         if (!ped.IsValid()) return Text::LocalPlayerNotReady;
+        remember_first(ped);
         if (!g_before_strip) g_before_strip = worn_items(ped);
         invoke<void>(kPedStripItem, ped, hash);
         return read_clothes();
@@ -781,6 +841,7 @@ bool take_off_all_clothes() {
         if (!ped.IsValid()) return Text::LocalPlayerNotReady;
         const auto items = worn_items(ped);
         if (!items) return Text::OutfitFailed;
+        remember_first(ped);
         if (!g_before_strip) g_before_strip = items;
         StripJob job;
         for (const auto& item : *items) if (is_clothing(item.hash)) job.left.push_back(item.hash);
@@ -817,6 +878,7 @@ bool wear_outfit(int slot) {
     return queue([slot] {
         load_file();
         if (g_slots[slot].empty()) return Text::OutfitSlotEmpty;
+        remember_first(player());
         return start_dress(player(), g_slots[slot]) ? Text::OutfitApplying : Text::OutfitFailed;
     });
 }
@@ -890,6 +952,7 @@ bool wear_lucia_outfit(int index) {
         if (!ped.IsValid()) return Text::LocalPlayerNotReady;
         const auto model = model_of(entity_of(ped));
         if (model != kModels[1] && model != kModels[2]) return Text::OutfitLuciaOnly;   // Lucia, or the Mandy look
+        remember_first(ped);
         const auto items = worn_items(ped);
         if (!items) return Text::OutfitFailed;
         // Her own head, body and hair, then the outfit's garments.
@@ -911,6 +974,7 @@ std::string game_item_name(std::uint32_t hash) {
 bool wear_item(std::uint32_t hash) {
     return queue([hash] {
         const auto ped = player();
+        remember_first(ped);
         const auto items = worn_items(ped);
         if (!items) return Text::OutfitFailed;
         // Swap out whatever the player wears of the same kind, then add the new piece.
