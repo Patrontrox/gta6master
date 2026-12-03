@@ -1,4 +1,5 @@
 #include "native_invoker.hpp"
+#include "personal_vehicle.hpp"
 #include "logger.hpp"
 #include "process_memory.hpp"
 #include "game_features.hpp"
@@ -413,6 +414,7 @@ bool shutdown() {
         std::lock_guard queue_lock(g_queue_mutex);
         g_queue.clear();
     }
+    personal_vehicle::shutdown();
     if (g_runtime.hook_installed) {
         const auto disabled = MH_DisableHook(reinterpret_cast<void*>(g_runtime.update_all));
         if (disabled != MH_OK) {

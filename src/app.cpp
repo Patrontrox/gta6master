@@ -12,6 +12,7 @@
 #include "vehicle_editor.hpp"
 #include "extra_features.hpp"
 #include "character_features.hpp"
+#include "personal_vehicle.hpp"
 
 #include <d3d11.h>
 #include <wrl/client.h>
@@ -1180,6 +1181,9 @@ private:
             extra_button(Action::BurstTyres, Text::BurstTyres, 3, i++);
             extra_button(Action::FlipUpright, Text::FlipUpright, 3, i++);
             extra_button(Action::BreakDoors, Text::BreakDoors, 3, i++);
+            if (grid_button(text(Text::MakePersonal), 1, 0, personal_vehicle::available()))
+                personal_vehicle::make_current_vehicle_personal();
+            hint(text(Text::MakePersonalHelp));
             extra_toggle(extra_features::Toggle::Seatbelt, Text::Seatbelt);
             extra_toggle(extra_features::Toggle::InvisibleVehicle, Text::InvisibleVehicle);
             extra_toggle(extra_features::Toggle::Handbrake, Text::Handbrake);

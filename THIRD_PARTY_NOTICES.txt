@@ -73,3 +73,6 @@ SOFTWARE.
 Z-ROX (github.com/Shaun-Fong/Z-ROX) - GPL-3.0-or-later
   Character switch, outfit commands, wardrobe data, "No NPCs" and the engine addresses for
   this game build used in src/character_features.cpp and src/extra_features.cpp.
+
+scripthook-vi (github.com/modpapi/scripthook-vi) - GPL-3.0-or-later
+  Script runtime layout and the script_call caller used in src/personal_vehicle.cpp.
