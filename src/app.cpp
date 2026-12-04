@@ -1040,7 +1040,17 @@ private:
             if (ImGui::Button(text(Text::ApplyAttributes)))
                 player_progress::set_attributes(progress_character_, attribute_ranks_[progress_character_]);
             ImGui::EndDisabled();
-            ImGui::SliderInt(text(Text::CriminalRecord), &criminal_record_[progress_character_], 0, 3);
+            {
+                // The game's profile for each level, as seen in the Jason & Lucia menu.
+                const Text profiles[]{Text::ProfilePsycho, Text::ProfileViolent, Text::ProfileRepeat, Text::ProfileProfessional};
+                int& level = criminal_record_[progress_character_];
+                ImGui::SetNextItemWidth(220 * dpi_scale_);
+                if (ImGui::BeginCombo(text(Text::CriminalRecord), text(profiles[std::clamp(level, 0, 3)]))) {
+                    for (int i = 0; i < 4; ++i)
+                        if (ImGui::Selectable(text(profiles[i]), level == i)) level = i;
+                    ImGui::EndCombo();
+                }
+            }
             ImGui::BeginDisabled(!player_progress::criminal_record_available());
             if (ImGui::Button(text(Text::ApplyCriminalRecord)))
                 player_progress::set_criminal_record(progress_character_, criminal_record_[progress_character_]);
