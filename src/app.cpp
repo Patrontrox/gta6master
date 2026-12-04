@@ -899,9 +899,11 @@ private:
         }
         end_card();
         if (begin_card(text(Text::CashSection))) {
+            hint(text(Text::CashHelp));
             ImGui::SetNextItemWidth(220.0f * dpi_scale_);
             ImGui::InputScalar(text(Text::CashAmount), ImGuiDataType_S64, &cash_amount_);
-            for (const std::int64_t preset : {100000ll, 1000000ll, 10000000ll}) {
+            cash_amount_ = std::clamp<std::int64_t>(cash_amount_, 0, 20000);
+            for (const std::int64_t preset : {1000ll, 5000ll, 20000ll}) {
                 char label[32]{};
                 sprintf_s(label, "$%lld", static_cast<long long>(preset));
                 if (ImGui::SmallButton(label)) cash_amount_ = preset;
@@ -913,7 +915,7 @@ private:
             ImGui::EndDisabled();
             ImGui::SameLine();
             ImGui::BeginDisabled(!player_progress::cash_transactions_available() ||
-                player_progress::cash_busy() || cash_amount_ <= 0 || cash_amount_ > 10000000);
+                player_progress::cash_busy() || cash_amount_ <= 0 || cash_amount_ > 20000);
             if (ImGui::Button(text(Text::AddCash))) player_progress::add_cash(cash_amount_);
             ImGui::EndDisabled();
         }
@@ -1738,7 +1740,7 @@ private:
     HWND window_{};
     int wanted_level_{};
     int max_wanted_level_{5};
-    std::int64_t cash_amount_{999999};
+    std::int64_t cash_amount_{20000};
     int bank_level_{};
     char wardrobe_filter_[64]{};
     float paint_colour_[3]{0.85f, 0.1f, 0.1f};

@@ -200,7 +200,7 @@ bool cash_transactions_available() noexcept {
     return handlers({get_player}) && executable(0x02EDE700) && executable(0x00B1EF00) && executable(0x01BDFAB0);
 }
 bool add_cash(std::int64_t amount) {
-    if (!cash_transactions_available() || amount <= 0 || amount > 10000000 || cash_active.load()) return false;
+    if (!cash_transactions_available() || amount <= 0 || amount > 20000 || cash_active.load()) return false;
     return game_features::queue_action(Text::ActionQueued, [amount] {
         if (cash_active.load()) return Text::PlayerActionAlreadyQueued;
         const auto ped = invoke<Ped>(get_player, 0);

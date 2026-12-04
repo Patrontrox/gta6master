@@ -1086,6 +1086,7 @@ bool set_cash(std::int64_t amount) {
         g_status.store(Text::CashTransactionPending);
         return false;
     }
+    if (amount > 20000) amount = 20000;   // The game's pocket cash holds at most $20,000.
     if (amount < 0) {
         g_status.store(Text::CashInvalidAmount, std::memory_order_release);
         return false;
