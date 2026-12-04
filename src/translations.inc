@@ -161,7 +161,7 @@ MESSAGE(ProgressPending, "Change submitted; waiting for the game to update.", "�
 MESSAGE(RelationshipPoints, "Relationship points###relationship_points", "伴侣关系点数###relationship_points", "Puntos de relación###relationship_points")
 MESSAGE(ApplyRelationship, "Apply relationship###apply_relationship", "应用伴侣关系###apply_relationship", "Aplicar relación###apply_relationship")
 MESSAGE(RelationshipApplied, "Relationship points confirmed; level update requested.", "已确认伴侣关系点数，并请求同步等级。", "Puntos de relación confirmados; actualización de nivel solicitada.")
-MESSAGE(CriminalRecord, "Criminal profile (0 = Professional ... 3 = most violent)###criminal_record", "犯罪档案等级###criminal_record", "Perfil criminal (0 = Profesional ... 3 = el más violento)###criminal_record")
+MESSAGE(CriminalRecord, "Criminal profile (0 = Psycho ... 3 = the calmest)###criminal_record", "犯罪档案等级###criminal_record", "Perfil criminal (0 = Psicópata ... 3 = el más tranquilo)###criminal_record")
 MESSAGE(ApplyCriminalRecord, "Apply criminal profile###apply_criminal_record", "应用犯罪档案等级###apply_criminal_record", "Aplicar perfil criminal###apply_criminal_record")
 MESSAGE(CriminalRecordApplied, "Criminal profile confirmed.", "已确认犯罪档案等级更新。", "Perfil criminal confirmado.")
 MESSAGE(ProgressHelp, "Attribute ranks, criminal records and relationship changes affect character progress. Ranks are 0–100; these are not raw health values.", "属性等级、犯罪档案和伴侣关系会影响角色进度。等级范围为 0–100，并非直接设置生命数值。", "Los niveles de atributos, antecedentes y relación afectan al progreso del personaje. Los niveles van de 0 a 100; no son valores directos de salud.")
