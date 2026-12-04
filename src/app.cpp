@@ -1861,8 +1861,18 @@ DWORD run_session(HINSTANCE instance) {
     gta6master_log::write("gta6master menu initialized.");
     lua_scripts::initialize();
     report(Startup::Ready);
-    std::thread runtime_thread([] { native_invoker::initialize(); });
+    // The trainer can be loaded before VIctory has mapped the game: look again every two seconds for
+    // three minutes until the game image shows up.
+    std::atomic<bool> leaving{false};
+    std::thread runtime_thread([&leaving] {
+        for (int attempt = 0; attempt < 90 && !leaving.load(); ++attempt) {
+            if (native_invoker::initialize() || native_invoker::game_image_base()) return;
+            if (attempt == 0) gta6master_log::write("Waiting for the game image to be mapped; retrying.");
+            for (int i = 0; i < 20 && !leaving.load(); ++i) Sleep(100);
+        }
+    });
     menu.run(game, stop.value);
+    leaving.store(true);
     lua_scripts::shutdown();
     if (runtime_thread.joinable()) runtime_thread.join();
     if (!game_features::shutdown()) gta6master_log::write("Timed out restoring temporary trainer settings before unload.");
