@@ -10,6 +10,7 @@
 #include "vehicle_spawn.hpp"
 #include "bank_account.hpp"
 #include "vehicle_editor.hpp"
+#include "combat_hooks.hpp"
 #include "extra_features.hpp"
 #include "character_features.hpp"
 #include "personal_vehicle.hpp"
@@ -820,6 +821,9 @@ private:
             if (toggle(text(Text::Invincibility), &invincible)) game_features::toggle_invincibility();
             ImGui::EndDisabled();
             hint(text(Text::InvincibilityHelp));
+            ImGui::BeginDisabled(!combat_hooks::available());
+            extra_toggle(extra_features::Toggle::DamageBlock, Text::DamageBlock);
+            ImGui::EndDisabled();
             if (ImGui::TreeNode(text(Text::StaminaModifiers))) {
                 ImGui::SliderFloat(text(Text::StaminaDepletion), &stamina_depletion_, 0.0f, 5.0f, "%.2fx");
                 ImGui::SliderFloat(text(Text::StaminaRecharge), &stamina_recharge_, 0.0f, 5.0f, "%.2fx");
@@ -1159,8 +1163,35 @@ private:
             hint(text(Text::EditorHelp));
             ImGui::BeginDisabled(!vehicle_editor::available());
             if (ImGui::Button(text(Text::EditorReadParts))) vehicle_editor::refresh();
-            ImGui::SetNextItemWidth(260 * dpi_scale_);
-            ImGui::ColorEdit3(text(Text::EditorPaint), paint_colour_);
+            // Named colours (FRO Trainer's twelve), then a free colour without the number/hex fields.
+            struct NamedPaint {
+                const char* english;
+                const char* spanish;
+                std::uint32_t rgb;
+            };
+            static constexpr NamedPaint kPaints[]{
+                {"Black", "Negro", 0x0A0A0A}, {"Graphite", "Grafito", 0x2B2B2E}, {"Silver", "Plata", 0xA8ABB0},
+                {"White", "Blanco", 0xF2F2F2}, {"Red", "Rojo", 0xB01010}, {"Orange", "Naranja", 0xE0600A},
+                {"Yellow", "Amarillo", 0xF0C010}, {"Green", "Verde", 0x1E7A2E}, {"Blue", "Azul", 0x1640B0},
+                {"Navy", "Azul marino", 0x101E46}, {"Purple", "Morado", 0x5A1E8C}, {"Pink", "Rosa", 0xE0559A},
+            };
+            const bool spanish = language_ == i18n::Language::Spanish;
+            ImGui::TextUnformatted(text(Text::EditorPaint));
+            for (int i = 0; i < static_cast<int>(std::size(kPaints)); ++i) {
+                const auto& paint = kPaints[i];
+                const auto rgb = paint.rgb;
+                const ImVec4 colour((rgb >> 16 & 0xFF) / 255.0f, (rgb >> 8 & 0xFF) / 255.0f, (rgb & 0xFF) / 255.0f, 1.0f);
+                ImGui::PushID(i);
+                ImGui::ColorButton("##paint", colour, ImGuiColorEditFlags_NoTooltip, ImVec2(18 * dpi_scale_, 18 * dpi_scale_));
+                ImGui::SameLine(0, 4 * dpi_scale_);
+                if (ImGui::SmallButton(spanish ? paint.spanish : paint.english))
+                    vehicle_editor::paint(static_cast<std::uint8_t>(rgb >> 16), static_cast<std::uint8_t>(rgb >> 8),
+                        static_cast<std::uint8_t>(rgb));
+                ImGui::PopID();
+                if (i % 4 != 3) ImGui::SameLine(0, 14 * dpi_scale_);
+            }
+            ImGui::ColorEdit3(text(Text::EditorCustomPaint), paint_colour_,
+                ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoTooltip);
             ImGui::SameLine();
             if (ImGui::Button(text(Text::EditorApplyPaint))) {
                 const auto channel = [](float v) { return static_cast<std::uint8_t>(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f); };
@@ -1168,6 +1199,7 @@ private:
             }
             const auto parts = vehicle_editor::snapshot();
             std::uint32_t open_slot = 0xFFFFFFFF;
+            unsigned slot_number = 0;
             bool open = false;
             int number = 0;
             for (const auto& part : parts.parts) {
@@ -1176,14 +1208,19 @@ private:
                     open_slot = part.slot;
                     number = 0;
                     char title[192]{};
-                    sprintf_s(title, text(Text::EditorSlot), part.slot);
-                    // The slot has no name in the game: show the first named part in it as a hint.
-                    for (const auto& other : parts.parts)
-                        if (other.slot == part.slot && !other.name.empty()) {
-                            const auto used = std::strlen(title);
-                            sprintf_s(title + used, sizeof(title) - used, "  (%s...)", other.name.c_str());
-                            break;
-                        }
+                    if (const char* label = vehicle_editor::slot_label(part.slot_kind, spanish)) {
+                        sprintf_s(title, "%s", label);
+                    } else {
+                        // Unknown slot: show the first named part in it, else a plain number.
+                        const char* hint_name = nullptr;
+                        for (const auto& other : parts.parts)
+                            if (other.slot == part.slot && !other.name.empty()) {
+                                hint_name = other.name.c_str();
+                                break;
+                            }
+                        if (hint_name) sprintf_s(title, "%s...", hint_name);
+                        else sprintf_s(title, text(Text::EditorSlot), ++slot_number);
+                    }
                     ImGui::PushID(static_cast<int>(part.slot));
                     open = ImGui::TreeNode(title);
                     ImGui::PopID();
@@ -1196,7 +1233,7 @@ private:
                     sprintf_s(label, "#%d  %s%s%s", number, part.name.c_str(), part.installed ? "  - " : "",
                         part.installed ? text(Text::EditorInstalled) : "");
                 else
-                    sprintf_s(label, "#%d  0x%08X%s%s", number, part.hash, part.installed ? "  - " : "",
+                    sprintf_s(label, "%s %d%s%s", text(Text::EditorOption), number, part.installed ? "  - " : "",
                         part.installed ? text(Text::EditorInstalled) : "");
                 ImGui::TextUnformatted(label);
                 ImGui::SameLine();
@@ -1383,6 +1420,36 @@ private:
             ImGui::BeginDisabled(!game_features::infinite_ammo_available());
             if (toggle(text(Text::InfiniteAmmoClip), &infinite_ammo)) game_features::set_infinite_ammo(infinite_ammo);
             ImGui::EndDisabled();
+            ImGui::BeginDisabled(!combat_hooks::available());
+            extra_toggle(extra_features::Toggle::AmmoLock, Text::AmmoLock);
+            extra_toggle(extra_features::Toggle::JamOtherGuns, Text::JamOtherGuns);
+            ImGui::EndDisabled();
+            hint(text(Text::CombatHooksHelp));
+            extra_toggle(extra_features::Toggle::AllowWeaponControls, Text::AllowWeaponControls);
+            hint(text(Text::AllowWeaponControlsHelp));
+        }
+        end_card();
+        if (begin_card(text(Text::LoadoutSearchSection))) {
+            hint(text(Text::LoadoutSearchHelp));
+            ImGui::SetNextItemWidth(260 * dpi_scale_);
+            const char* wanted_name = search_weapon_ < 0 ? text(Text::LoadoutSearchLargest) : weapon_presets[search_weapon_].name;
+            if (ImGui::BeginCombo(text(Text::LoadoutSearchWeapon), wanted_name)) {
+                if (ImGui::Selectable(text(Text::LoadoutSearchLargest), search_weapon_ < 0)) search_weapon_ = -1;
+                for (int i = 0; i < static_cast<int>(std::size(weapon_presets)); ++i)
+                    if (ImGui::Selectable(weapon_presets[i].name, search_weapon_ == i)) search_weapon_ = i;
+                ImGui::EndCombo();
+            }
+            const bool running = extra_features::collection_search_running();
+            ImGui::BeginDisabled(!extra_features::available() || running);
+            if (ImGui::Button(text(Text::LoadoutSearchStart)))
+                extra_features::start_collection_search(search_weapon_ < 0 ? 0 : weapon_presets[search_weapon_].key);
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            ImGui::BeginDisabled(!running);
+            if (ImGui::Button(text(Text::LoadoutSearchStop))) extra_features::stop_collection_search();
+            ImGui::EndDisabled();
+            const auto result = extra_features::collection_search_result();
+            if (!result.empty()) ImGui::TextWrapped("%s", result.c_str());
         }
         end_card();
     }
@@ -1744,6 +1811,7 @@ private:
     int bank_level_{};
     char wardrobe_filter_[64]{};
     float paint_colour_[3]{0.85f, 0.1f, 0.1f};
+    int search_weapon_{-1};
     float max_speed_{};
     int accuracy_{100};
     int opacity_{255};

@@ -1,5 +1,6 @@
 #include <cwchar>
 #include "native_invoker.hpp"
+#include "combat_hooks.hpp"
 #include "personal_vehicle.hpp"
 #include "logger.hpp"
 #include "process_memory.hpp"
@@ -420,6 +421,7 @@ bool shutdown() {
         g_queue.clear();
     }
     personal_vehicle::shutdown();
+    combat_hooks::shutdown();
     if (g_runtime.hook_installed) {
         const auto disabled = MH_DisableHook(reinterpret_cast<void*>(g_runtime.update_all));
         if (disabled != MH_OK) {

@@ -39,8 +39,11 @@ sdk/inc/natives.h are under CC BY 4.0: see NOTICE.md.
 
 3. FRO Trainer (https://github.com/fraustiz/fro-trainer): the features marked
    "From FRO Trainer" in src/extra_features.hpp and the BuckMe account layout
-   in src/bank_account.cpp. Only Fraustiz's own MIT-licensed work is used; no
-   code from ScriptHook VI (modpapi) is included.
+   in src/bank_account.cpp; the ammo and damage hooks in src/combat_hooks.cpp
+   (whose addresses and layouts FRO Trainer takes from KillianG's gta6-mod-sdk,
+   MIT); the weapon collection list in src/weapon_collections.inc; the named
+   paint colours in src/app.cpp. Only Fraustiz's own MIT-licensed work is used;
+   no code from ScriptHook VI (modpapi) is included.
 
 MIT License
 
@@ -79,4 +82,4 @@ scripthook-vi (github.com/modpapi/scripthook-vi) - GPL-3.0-or-later
 
 Save Garage (github.com/NotHGM/save-garage) - GPL-3.0-or-later
   Lucia's saved outfits (src/lucia_outfits.inc) and the consumable items and their most-carried
-  amounts used in src/bank_account.cpp.
+  amounts used in src/bank_account.cpp; the vehicle part slot names in src/vehicle_slots.inc.

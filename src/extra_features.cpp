@@ -1,5 +1,7 @@
 #include "extra_features.hpp"
 
+#include "combat_hooks.hpp"
+
 #include "game_features.hpp"
 #include "logger.hpp"
 #include "native_invoker.hpp"
@@ -38,6 +40,8 @@ constexpr std::uint64_t kGetEntityForwardVector = 0xA44F6468DBED263F;
 constexpr std::uint64_t kGetOffsetInWorldCoords = 0x4F1ED7B7E7660CD7;
 constexpr std::uint64_t kSetEntityCoords = 0xF9F5FD94F97BC258;
 constexpr std::uint64_t kSetEntityVelocity = 0x91692E90E3664484;
+constexpr std::uint64_t kHasPedGotWeaponX = 0x770BD74372134FD0;
+constexpr std::uint64_t kEnableControlAction = 0xA29B3EAACAEDDFDA;
 constexpr std::uint64_t kSetEntityVisible = 0x37B27ED0E86B4B03;
 constexpr std::uint64_t kFreezeEntityPosition = 0x294E68AB82610485;
 constexpr std::uint64_t kSetEntityHealth = 0x742054EA53D89812;
@@ -184,6 +188,116 @@ struct PackCheck {
 };
 std::optional<PackCheck> g_pack_check;
 
+struct NamedHash {
+    std::uint32_t hash;
+    const char* name;
+};
+struct CatalogWeapon {
+    std::uint32_t hash;
+    const char* name;
+    int category;
+};
+constexpr CatalogWeapon kCatalog[]{
+#include "weapon_catalog.inc"
+};
+constexpr NamedHash kCollections[]{
+#include "weapon_collections.inc"
+};
+constexpr std::uint32_t kLoadoutType = 0x066532DDu;
+constexpr std::uint32_t kUnarmedHash = 0xA2719263u;
+
+struct CollectionSearch {
+    bool active = false;
+    std::uint32_t wanted = 0;
+    int index = -1;
+    int best = -1;
+    int best_count = 0;
+    ULONGLONG next = 0;
+    std::vector<bool> before;
+};
+CollectionSearch g_search;
+std::atomic<bool> g_search_requested{false}, g_search_stop{false};
+std::atomic<std::uint32_t> g_search_wanted{0};
+std::mutex g_search_mutex;
+std::string g_search_result;
+
+void set_search_result(std::string text) {
+    gta6master_log::write("Loadout search: " + text);
+    std::lock_guard lock(g_search_mutex);
+    g_search_result = std::move(text);
+}
+
+const char* catalog_name(std::uint32_t hash) {
+    for (const auto& w : kCatalog) if (w.hash == hash) return w.name;
+    return "that weapon";
+}
+
+std::vector<bool> carried(Ped ped) {
+    std::vector<bool> got(std::size(kCatalog));
+    for (std::size_t i = 0; i < std::size(kCatalog); ++i)
+        got[i] = kCatalog[i].hash != kUnarmedHash &&
+            invoke<bool>(kHasPedGotWeaponX, ped, kCatalog[i].hash, std::int32_t{0}, false);
+    return got;
+}
+
+void step_collection_search(Ped ped) {
+    if (g_search_stop.exchange(false) && g_search.active) {
+        g_search = {};
+        set_search_result("stopped.");
+    }
+    if (g_search_requested.exchange(false) && !g_search.active) {
+        g_search = {};
+        g_search.active = true;
+        g_search.wanted = g_search_wanted.load();
+        g_search.next = GetTickCount64();
+        set_search_result(g_search.wanted ? std::string("looking for ") + catalog_name(g_search.wanted) + "..." : "trying every loadout...");
+    }
+    if (!g_search.active || GetTickCount64() < g_search.next) return;
+    const int total = static_cast<int>(std::size(kCollections));
+    const auto now = carried(ped);
+    int count = 0;
+    bool gained = false;
+    for (std::size_t i = 0; i < now.size(); ++i) {
+        count += now[i];
+        if (now[i] && (g_search.before.empty() || !g_search.before[i])) gained = true;
+    }
+    if (g_search.index >= 0 && g_search.index < total) {
+        const auto& col = kCollections[g_search.index];
+        gta6master_log::write(std::string("Loadout search: ") + col.name + ": " + std::to_string(count) + " weapons" +
+            (gained ? ", new ones." : "."));
+        if (g_search.wanted) {
+            for (std::size_t i = 0; i < now.size(); ++i)
+                if (now[i] && kCatalog[i].hash == g_search.wanted) {
+                    set_search_result(std::string(catalog_name(g_search.wanted)) + " found in the loadout \"" + col.name + "\".");
+                    g_search = {};
+                    return;
+                }
+        }
+        if (gained && count > g_search.best_count) {
+            g_search.best_count = count;
+            g_search.best = g_search.index;
+        }
+    }
+    const int last = g_search.index;
+    if (++g_search.index < total) {
+        g_search.before = now;
+        invoke<void>(kGiveWeaponCollection, ped, kCollections[g_search.index].hash, kLoadoutType);
+        g_search.next = GetTickCount64() + 5000;
+        return;
+    }
+    std::string result = g_search.wanted ? std::string(catalog_name(g_search.wanted)) + " not found. " : std::string();
+    if (g_search.best >= 0) {
+        const auto& col = kCollections[g_search.best];
+        if (g_search.best != last) invoke<void>(kGiveWeaponCollection, ped, col.hash, kLoadoutType);
+        result += std::string("Largest loadout with new weapons: \"") + col.name + "\" (" + std::to_string(g_search.best_count) +
+            " weapons), now on.";
+    } else {
+        result += "No loadout gave a weapon you did not have.";
+    }
+    set_search_result(result);
+    g_search = {};
+}
+
 bool on(Toggle toggle) noexcept { return g_wanted[static_cast<std::size_t>(toggle)].load(std::memory_order_acquire); }
 
 Ped player() { return invoke<Ped>(kGetPlayerPed, std::int32_t{0}); }
@@ -215,6 +329,9 @@ void release(Toggle toggle, Ped ped) {
     const auto vehicle = vehicle_of(ped);
     switch (toggle) {
     case Toggle::PoliceIgnore: invoke<void>(kSetPoliceIgnore, ped, false); break;
+    case Toggle::AmmoLock: combat_hooks::set_ammo_lock(false); break;
+    case Toggle::JamOtherGuns: combat_hooks::set_jam_others(false); break;
+    case Toggle::DamageBlock: combat_hooks::set_damage_block(false); break;
     case Toggle::EveryoneIgnore: invoke<void>(kSetEveryoneIgnore, ped, false); break;
     case Toggle::FastRun: invoke<void>(kSetMoveRateOverride, ped, 1.0f); break;
     case Toggle::Freeze: invoke<void>(kFreezeEntityPosition, ped, false); break;
@@ -633,6 +750,21 @@ bool give_weapon_set(int set) {
     });
 }
 
+bool start_collection_search(std::uint32_t wanted) {
+    if (!available() || !find_handler(kGiveWeaponCollection) || !find_handler(kHasPedGotWeaponX)) return false;
+    g_search_wanted.store(wanted);
+    g_search_requested.store(true);
+    return true;
+}
+
+void stop_collection_search() noexcept { g_search_stop.store(true); }
+bool collection_search_running() noexcept { return g_search.active || g_search_requested.load(); }
+
+std::string collection_search_result() {
+    std::lock_guard lock(g_search_mutex);
+    return g_search_result;
+}
+
 void set_fast_run_rate(float rate) noexcept { g_run_rate.store(std::clamp(rate, 1.0f, 3.0f)); }
 void set_engine_power(float multiplier) noexcept { g_power.store(std::clamp(multiplier, 1.0f, 50.0f)); }
 void set_traffic_density(float value) noexcept { g_traffic.store(std::clamp(value, 0.0f, 2.0f)); }
@@ -736,7 +868,24 @@ void tick() {
     for (std::size_t i = 0; i < kToggleCount; ++i) {
         const bool wanted = g_wanted[i].load(std::memory_order_acquire);
         if (g_applied[i] && !wanted) release(static_cast<Toggle>(i), ped);
+        if (!g_applied[i] && wanted) {
+            switch (static_cast<Toggle>(i)) {
+            case Toggle::AmmoLock: combat_hooks::set_ammo_lock(true); break;
+            case Toggle::JamOtherGuns: combat_hooks::set_jam_others(true); break;
+            case Toggle::DamageBlock: combat_hooks::set_damage_block(true); break;
+            default: break;
+            }
+        }
         g_applied[i] = wanted;
+    }
+    combat_hooks::tick();
+    step_collection_search(ped);
+    if (on(Toggle::AllowWeaponControls) && !vehicle.IsValid()) {
+        // Some missions keep the weapon wheel, quick equip, aim and fire off on foot; enabling them again each
+        // frame lets them through (FRO Trainer, after VIctoryTrainer).
+        static const std::uint32_t kRestricted[] = {joaat("INPUT_OPEN_WHEEL_MENU"), joaat("INPUT_QUICK_EQUIP_ITEM"),
+                                                    joaat("INPUT_AIM"), joaat("INPUT_ATTACK")};
+        for (const auto action : kRestricted) invoke<void>(kEnableControlAction, std::int32_t{0}, action, false);
     }
 
     // Every script update: "this frame" natives and input-driven effects.

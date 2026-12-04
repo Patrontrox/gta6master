@@ -4,7 +4,9 @@
 // Ethan Aldrich). Native ids and argument layouts come from VicHook's NativeDB for the same
 // Scarlett 1.0.2.1 build (data/natives-1794606036.json). All calls run on the game script thread.
 
+#include <cstdint>
 #include <optional>
+#include <string>
 
 namespace extra_features {
 
@@ -21,6 +23,8 @@ enum class Toggle {
     // From scripthook-vi (GPL-3.0-or-later).
     OnlyDamagedByPlayer, NoGravity, AutoWalk, KeepWeaponsWhenDead, VehicleNoGravity, InteriorLight,
     HideWeaponsWhenUnarmed,
+    // From FRO Trainer 0.2 (hooks from KillianG's gta6-mod-sdk, MIT) and VIctoryTrainer's restricted controls.
+    AmmoLock, JamOtherGuns, DamageBlock, AllowWeaponControls,
     Count
 };
 
@@ -57,6 +61,14 @@ bool set_accuracy(int percent);
 bool set_opacity(int alpha);                         // 255 = normal
 bool set_steer_bias(float bias);                     // -1 .. 1
 bool teleport_loading_area(float x, float y, float z);   // The game's own teleport: streams the area in first.
+
+// Loadout search (FRO Trainer): gives each story weapon collection in turn, five seconds apart, and compares the
+// weapons the player then has. It replaces the player's weapons. `wanted` 0: keeps the largest loadout that gave a
+// new weapon; otherwise stops at the first collection that gives that weapon.
+bool start_collection_search(std::uint32_t wanted);
+void stop_collection_search() noexcept;
+bool collection_search_running() noexcept;
+std::string collection_search_result();   // The last result, readable; empty before any.
 
 struct Readout {
     float x{}, y{}, z{};
