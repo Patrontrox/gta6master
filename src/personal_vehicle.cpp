@@ -10,7 +10,9 @@
 
 #include <atomic>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
+#include <string>
 
 namespace personal_vehicle {
 namespace {
@@ -26,7 +28,8 @@ constexpr std::uint64_t kDecorGetInt = 0x889D0264BB249D8D;
 constexpr std::uint64_t kGetPlayerIndex = 0x26A8372BB81C7A4F;
 constexpr std::uint64_t kPlayerCharacterHash = 0x6BB683FC651CCE47;
 
-constexpr std::uint32_t kJason = 0x072B3FF4;
+constexpr std::uint32_t kJason = 0x072B3FF4;   // joaat("player_jason")
+constexpr std::uint32_t kLucia = 0xD058819F;   // joaat("player_lucia")
 constexpr std::uint32_t kSerialDecor = 0x45EEBD7D;
 constexpr std::uint32_t kMainStory = 0x5B5EEFFE;
 
@@ -60,6 +63,7 @@ thread_local void* t_thread = nullptr;   // The story thread while a job runs on
 
 // --- Registration job: written by the game script thread, run on the main story thread. ---
 std::atomic<bool> g_pending{false};
+std::uint32_t g_character = kJason;   // Whose personal vehicle the job sets.
 Entity g_vehicle;
 ULONGLONG g_started{}, g_checked{}, g_granted{};
 std::uint32_t g_serial{}, g_previous{};
@@ -125,17 +129,48 @@ std::uint64_t vehicle_service(void* thread) {
         if (!entry) return 0;
         const auto services = read_ptr(statics + read_u32(entry + kImportStatic) + 0x4868);
         if (!is_story_object(services, 0xC3607FD5, 0x41A)) return 0;
+        // Jason's manager is at +0x58. Other characters' managers, when the story keeps one, are looked for
+        // among the services' other fields: the same story type, owned by that character.
         const auto manager = read_ptr(services + 0x58);
-        if (!is_story_object(manager, 0x0E8E47D1, 0x4D1)) return 0;
-        return read_u32(manager + 0x124) == kJason ? manager : 0;
+        if (is_story_object(manager, 0x0E8E47D1, 0x4D1) && read_u32(manager + 0x124) == g_character) return manager;
+        for (std::uintptr_t offset = 0x08; offset < 0x400; offset += 8) {
+            const auto other = read_ptr(services + offset);
+            if (other && other != manager && is_story_object(other, 0x0E8E47D1, 0x4D1) &&
+                read_u32(other + 0x124) == g_character)
+                return other;
+        }
+        return 0;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+}
+
+// Diagnostics for a character without a service: every vehicle-manager object among the services' fields
+// and the character that owns it.
+int list_managers(void* thread, std::uint32_t* offsets, std::uint32_t* owners, int most) {
+    int found = 0;
+    __try {
+        const auto t = reinterpret_cast<std::uintptr_t>(thread);
+        const auto statics = read_ptr(t + kThreadStatics), root = read_ptr(t + kThreadRoot);
+        const auto entry = statics && root ? find_import(root, 0x08D17348) : 0;
+        if (!entry) return -1;
+        const auto services = read_ptr(statics + read_u32(entry + kImportStatic) + 0x4868);
+        if (!is_story_object(services, 0xC3607FD5, 0x41A)) return -2;
+        for (std::uintptr_t offset = 0x08; offset < 0x400 && found < most; offset += 8) {
+            const auto other = read_ptr(services + offset);
+            if (other && is_story_object(other, 0x0E8E47D1, 0x4D1)) {
+                offsets[found] = static_cast<std::uint32_t>(offset);
+                owners[found] = read_u32(other + 0x124);
+                ++found;
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return -3; }
+    return found;
 }
 
 std::uint32_t item_serial(std::uintptr_t item) {
     __try {
         if (!is_story_object(item, 0x48391B87, 0x972)) return 0;
         const auto* data = reinterpret_cast<const std::uint32_t*>(item + sizeof(std::uintptr_t));
-        return data[2] == kJason && (data[7] & (1u << 11)) ? data[3] : 0;
+        return data[2] == g_character && (data[7] & (1u << 11)) ? data[3] : 0;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
 }
 
@@ -177,7 +212,7 @@ std::uint32_t garage_item_serial(std::uint64_t inventory, const std::uint64_t* g
 bool equipped_serial(std::uint64_t manager, std::uint64_t (&guid)[2], std::uint32_t& serial) {
     alignas(16) std::uint64_t inventory = 0;
     std::uint64_t ready = 0;
-    const std::uint64_t lookup[]{manager, kJason, reinterpret_cast<std::uint64_t>(&inventory), 0};
+    const std::uint64_t lookup[]{manager, g_character, reinterpret_cast<std::uint64_t>(&inventory), 0};
     if (!call(0x0E8E47D1, 0x4C5B7, lookup, 4, &ready, 1) || !static_cast<std::uint32_t>(ready) || !inventory)
         return false;
     if (!call(0x08D17348, 0x6E0BD, &inventory, 1, guid, 2)) return false;
@@ -215,12 +250,23 @@ void step() {
     const auto now = GetTickCount64();
     if (!g_sent) {
         const auto ped = invoke<Entity>(kGetPlayerPed, std::int32_t{0});
-        if (invoke<Entity>(kGetVehiclePedIsUsing, ped, false) != g_vehicle || player_character() != kJason)
+        if (invoke<Entity>(kGetVehiclePedIsUsing, ped, false) != g_vehicle || player_character() != g_character)
             return finish(Text::PersonalStayInVehicle);
     }
     if (now - g_started >= 10000) return finish(g_sent ? Text::PersonalNotConfirmed : Text::PersonalServiceMissing);
     if (g_sent && now - g_checked < 200) return;
     const auto manager = vehicle_service(t_thread);
+    if (!manager && !g_sent) {
+        std::uint32_t offsets[16]{}, owners[16]{};
+        const int found = list_managers(t_thread, offsets, owners, 16);
+        std::string line = "Personal vehicle: no service for this character; managers found: " + std::to_string(found);
+        for (int i = 0; i < found; ++i) {
+            char part[48];
+            std::snprintf(part, sizeof(part), " [+0x%X owner 0x%08X]", offsets[i], owners[i]);
+            line += part;
+        }
+        gta6master_log::write(line);
+    }
     if (!manager) {
         if (!g_sent) finish(Text::PersonalServiceMissing);
         return;
@@ -234,7 +280,7 @@ void step() {
         if (!g_sent) finish(Text::PersonalReadFailed);
         return;
     }
-    const std::uint64_t lookup[]{manager, kJason};
+    const std::uint64_t lookup[]{manager, g_character};
     std::uint64_t result = 0;
     if (!call(0x0E8E47D1, 0x2373F9, lookup, 2, &result, 1)) {
         if (!g_sent) finish(Text::PersonalReadFailed);
@@ -246,7 +292,7 @@ void step() {
         if (tracked == equipped) return finish(g_sent ? Text::PersonalDone : Text::PersonalAlready);
         if (g_finalized || (g_sent && now - g_granted < 1000)) return;
         if (tracked && tracked != UINT32_MAX && tracked != g_previous) return finish(Text::PersonalChanged);
-        if (player_character() != kJason || !invoke<bool>(kDoesEntityExist, g_vehicle) ||
+        if (player_character() != g_character || !invoke<bool>(kDoesEntityExist, g_vehicle) ||
             static_cast<std::uint32_t>(invoke<std::int32_t>(kDecorGetInt, g_vehicle, kSerialDecor)) != equipped)
             return;
         const auto previous = tracked == UINT32_MAX ? 0u : tracked;
@@ -326,7 +372,11 @@ bool make_current_vehicle_personal() {
         const auto ped = invoke<Entity>(kGetPlayerPed, std::int32_t{0});
         const auto vehicle = invoke<Entity>(kGetVehiclePedIsUsing, ped, false);
         if (!vehicle.IsValid()) return Text::PersonalEnterVehicle;
-        if (player_character() != kJason) return Text::PersonalJasonOnly;
+        const auto character = player_character();
+        if (character != kJason && character != kLucia) return Text::PersonalJasonOnly;
+        g_character = character;
+        gta6master_log::write(character == kJason ? "Personal vehicle: for Jason." :
+            "Personal vehicle: for Lucia (experimental: looking for her vehicle service).");
         g_vehicle = vehicle;
         g_started = GetTickCount64();
         g_checked = g_granted = 0;
