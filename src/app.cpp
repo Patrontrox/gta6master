@@ -1324,9 +1324,24 @@ private:
     void draw_give_all_weapons() {
         ImGui::BeginDisabled(!game_features::give_all_weapons_available() || game_features::give_all_weapons_busy() ||
             game_features::weapon_acquisition_pending());
-        if (ImGui::Button(text(Text::GiveAllWeapons), ImVec2(-1, 40 * dpi_scale_)))
+        if (ImGui::Button(text(Text::GiveAllWeapons), ImVec2(-1, 40 * dpi_scale_))) {
             game_features::give_all_weapons(loadout_weapons());
+            missing_search_armed_ = true;
+        }
         ImGui::EndDisabled();
+        // When the game refused some weapons, look for them in the story loadouts once (the search gives the
+        // whole list again at the end, which must not start another search).
+        const bool busy_now = game_features::give_all_weapons_busy();
+        if (giving_weapons_ && !busy_now && missing_search_armed_) {
+            missing_search_armed_ = false;
+            if (game_features::give_all_weapons_progress().skipped > 0)
+                extra_features::start_missing_weapons_search(loadout_weapons());
+        }
+        giving_weapons_ = busy_now;
+        if (extra_features::collection_search_running() || !extra_features::collection_search_result().empty()) {
+            const auto result = extra_features::collection_search_result();
+            if (!result.empty()) ImGui::TextWrapped("%s", result.c_str());
+        }
         if (game_features::give_all_weapons_busy()) {
             const auto progress = game_features::give_all_weapons_progress();
             char overlay[64]{};
@@ -1824,6 +1839,8 @@ private:
     char wardrobe_filter_[64]{};
     float paint_colour_[3]{0.85f, 0.1f, 0.1f};
     int search_weapon_{-1};
+    bool giving_weapons_{false};
+    bool missing_search_armed_{false};
     float max_speed_{};
     int accuracy_{100};
     int opacity_{255};

@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace extra_features {
 
@@ -68,6 +69,9 @@ bool teleport_loading_area(float x, float y, float z);   // The game's own telep
 // weapons the player then has. It replaces the player's weapons. `wanted` 0: keeps the largest loadout that gave a
 // new weapon; otherwise stops at the first collection that gives that weapon.
 bool start_collection_search(std::uint32_t wanted);
+// The same search for the listed weapons the player lacks (those "Give all weapons" could not give): the loadout
+// with most of them is put on, then the whole list is given again so the other weapons come back.
+bool start_missing_weapons_search(std::vector<std::uint32_t> weapons);
 void stop_collection_search() noexcept;
 bool collection_search_running() noexcept;
 std::string collection_search_result();   // The last result, readable; empty before any.

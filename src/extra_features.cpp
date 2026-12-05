@@ -216,12 +216,15 @@ struct CollectionSearch {
     int best_count = 0;
     ULONGLONG next = 0;
     std::vector<bool> before;
+    std::vector<bool> missing;            // "Missing weapons" mode: the listed weapons the player lacked at the start.
+    std::vector<std::uint32_t> restore;   // Given again at the end, so the player gets their other weapons back.
 };
 CollectionSearch g_search;
 std::atomic<bool> g_search_requested{false}, g_search_stop{false};
 std::atomic<std::uint32_t> g_search_wanted{0};
 std::mutex g_search_mutex;
 std::string g_search_result;
+std::vector<std::uint32_t> g_missing_list;   // Under g_search_mutex; set with the request.
 
 void set_search_result(std::string text) {
     gta6master_log::write("Loadout search: " + text);
@@ -252,7 +255,29 @@ void step_collection_search(Ped ped) {
         g_search.active = true;
         g_search.wanted = g_search_wanted.load();
         g_search.next = GetTickCount64();
-        set_search_result(g_search.wanted ? std::string("looking for ") + catalog_name(g_search.wanted) + "..." : "trying every loadout...");
+        {
+            std::lock_guard lock(g_search_mutex);
+            g_search.restore = std::move(g_missing_list);
+            g_missing_list.clear();
+        }
+        int lacking = 0;
+        if (!g_search.restore.empty()) {
+            const auto have = carried(ped);
+            g_search.missing.assign(std::size(kCatalog), false);
+            for (std::size_t i = 0; i < std::size(kCatalog); ++i)
+                for (const auto hash : g_search.restore)
+                    if (hash == kCatalog[i].hash && !have[i]) {
+                        g_search.missing[i] = true;
+                        ++lacking;
+                    }
+            if (!lacking) {
+                set_search_result("you already have every listed weapon.");
+                g_search = {};
+                return;
+            }
+        }
+        set_search_result(lacking ? "looking for the " + std::to_string(lacking) + " missing weapons in the story loadouts..." :
+            g_search.wanted ? std::string("looking for ") + catalog_name(g_search.wanted) + "..." : "trying every loadout...");
     }
     if (!g_search.active || GetTickCount64() < g_search.next) return;
     const int total = static_cast<int>(std::size(kCollections));
@@ -275,7 +300,14 @@ void step_collection_search(Ped ped) {
                     return;
                 }
         }
-        if (gained && count > g_search.best_count) {
+        if (!g_search.missing.empty()) {
+            int score = 0;
+            for (std::size_t i = 0; i < now.size(); ++i) score += now[i] && g_search.missing[i];
+            if (score > g_search.best_count) {
+                g_search.best_count = score;
+                g_search.best = g_search.index;
+            }
+        } else if (gained && count > g_search.best_count) {
             g_search.best_count = count;
             g_search.best = g_search.index;
         }
@@ -285,6 +317,22 @@ void step_collection_search(Ped ped) {
         g_search.before = now;
         invoke<void>(kGiveWeaponCollection, ped, kCollections[g_search.index].hash, kLoadoutType);
         g_search.next = GetTickCount64() + 5000;
+        return;
+    }
+    if (!g_search.missing.empty()) {
+        std::string result;
+        if (g_search.best >= 0) {
+            const auto& col = kCollections[g_search.best];
+            if (g_search.best != last) invoke<void>(kGiveWeaponCollection, ped, col.hash, kLoadoutType);
+            result = "the loadout \"" + std::string(col.name) + "\" gives " + std::to_string(g_search.best_count) +
+                " of the missing weapons; giving back the others.";
+        } else {
+            result = "no story loadout gives the missing weapons; giving back your weapons.";
+        }
+        set_search_result(result);
+        auto restore = std::move(g_search.restore);
+        g_search = {};
+        game_features::give_all_weapons(std::move(restore));
         return;
     }
     std::string result = g_search.wanted ? std::string(catalog_name(g_search.wanted)) + " not found. " : std::string();
@@ -820,6 +868,18 @@ bool start_collection_search(std::uint32_t wanted) {
     g_search_wanted.store(wanted);
     g_search_requested.store(true);
     return true;
+}
+
+bool start_missing_weapons_search(std::vector<std::uint32_t> weapons) {
+    if (weapons.empty() || g_search.active || g_search_requested.load()) return false;
+    {
+        std::lock_guard lock(g_search_mutex);
+        g_missing_list = std::move(weapons);   // Before the request, so the search starts with it.
+    }
+    if (start_collection_search(0)) return true;
+    std::lock_guard lock(g_search_mutex);
+    g_missing_list.clear();
+    return false;
 }
 
 void stop_collection_search() noexcept { g_search_stop.store(true); }
