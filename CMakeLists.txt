@@ -77,7 +77,7 @@ target_link_libraries(gta6master_app PRIVATE comctl32 gta6master_i18n)
 add_executable(gta6master_cli src/loader.cpp)
 set_target_properties(gta6master_cli PROPERTIES OUTPUT_NAME gta6master-cli)
 add_library(gta6master_module SHARED src/app.cpp src/native_invoker.cpp src/game_features.cpp src/logger.cpp src/lua_scripts.cpp
-    src/process_memory.cpp src/saved_locations.cpp src/world_features.cpp src/extra_features.cpp src/character_features.cpp src/personal_vehicle.cpp src/combat_hooks.cpp src/bank_account.cpp src/vehicle_editor.cpp src/trainer_features.cpp src/player_progress.cpp
+    src/process_memory.cpp src/saved_locations.cpp src/world_features.cpp src/extra_features.cpp src/character_features.cpp src/personal_vehicle.cpp src/combat_hooks.cpp src/focus_lock.cpp src/bank_account.cpp src/vehicle_editor.cpp src/trainer_features.cpp src/player_progress.cpp
     src/vehicle_spawn.cpp
     "${imgui_SOURCE_DIR}/imgui.cpp"
     "${imgui_SOURCE_DIR}/imgui_draw.cpp"
@@ -98,19 +98,29 @@ endif()
 
 install(TARGETS gta6master_app gta6master_cli gta6master_module RUNTIME DESTINATION .)
 install(FILES README.md README.zh-CN.md 使用说明.txt LICENSE LICENSE-MIT-original.txt THIRD_PARTY_NOTICES.txt DESTINATION .)
-install(FILES analysis/ps5-feature-port.md analysis/native-handlers-scarlett-1.0.2.1.tsv
-    analysis/vehicle-spawn-scarlett.md
+install(FILES analysis/pc-modifier-review.md analysis/pc-config-xrefs.tsv
+    analysis/native-analysis-scarlett-1.0.2.1.md
+    analysis/menu-feature-comparison.md
+    analysis/ps5-feature-port.md analysis/native-handlers-scarlett-1.0.2.1.tsv
+    analysis/vehicle-spawn-scarlett.md analysis/weapon-acquisition-scarlett.md
+    analysis/ps5-weapon-catalog.csv
     DESTINATION analysis)
 install(FILES examples/quick_actions.lua DESTINATION examples)
 install(FILES examples/native_invoke.lua DESTINATION examples)
 install(FILES examples/position_probe.lua DESTINATION examples)
-install(FILES examples/vehicle_flags.lua DESTINATION examples)
 install(FILES "${imgui_SOURCE_DIR}/LICENSE.txt" DESTINATION . RENAME LICENSE-Dear-ImGui.txt)
 install(FILES "${minhook_SOURCE_DIR}/LICENSE.txt" DESTINATION . RENAME LICENSE-MinHook.txt)
 install(FILES LICENSE-Lua-5.4.txt DESTINATION .)
 
 if(BUILD_TESTING)
     add_executable(victory-gta6master-test-host WIN32 tests/host.cpp)
+    add_executable(gta6master_native_context_test tests/native_context.cpp)
+    target_include_directories(gta6master_native_context_test PRIVATE src)
+    add_test(NAME native_call_context_limits COMMAND gta6master_native_context_test)
+    add_executable(gta6master_focus_lock_test tests/focus_lock.cpp src/focus_lock.cpp)
+    target_include_directories(gta6master_focus_lock_test PRIVATE src)
+    target_link_libraries(gta6master_focus_lock_test PRIVATE minhook)
+    add_test(NAME focus_lock_filters_only_focus_drain COMMAND gta6master_focus_lock_test)
     add_test(NAME load_menu_and_unload
         COMMAND powershell -NoProfile -ExecutionPolicy Bypass -File
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/smoke.ps1"

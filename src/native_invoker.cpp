@@ -5,20 +5,24 @@
 #include "logger.hpp"
 #include "process_memory.hpp"
 #include "game_features.hpp"
+#include "focus_lock.hpp"
 
 #include <Windows.h>
+#include <TlHelp32.h>
 #include <MinHook.h>
 #include <intrin.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <deque>
 #include <mutex>
+#include <shared_mutex>
 #include <string>
 #include <string_view>
 #include <thread>
-#include <unordered_set>
 #include <unordered_map>
 #include <vector>
 
@@ -27,11 +31,12 @@ namespace {
 
 constexpr DWORD kGameTimestamp = 0x6AF783D4;
 constexpr DWORD kGameImageSize = 0x0B06D000;
-constexpr std::size_t kMaxImageSearches = 50000000;
 // The game's base survives in the process environment, so the trainer finds it again when it is loaded
 // a second time into a game that has been running for a while (its memory is then too fragmented to
 // walk reliably).
 constexpr wchar_t kBaseVariable[] = L"GTA6MASTER_GAME_BASE";
+constexpr std::size_t kMaxQueuedActions = 256;
+constexpr std::size_t kActionsPerScriptTick = 64;
 
 struct NativeHandlerEntry {
     DWORD thread_id;
@@ -60,9 +65,11 @@ struct RuntimeState {
 
 RuntimeState g_runtime;
 std::unordered_map<std::uint64_t, Handler> g_handlers;
+std::shared_mutex g_handlers_mutex;
 std::mutex g_queue_mutex;
 std::mutex g_execution_mutex;
-std::vector<std::function<void()>> g_queue;
+std::deque<std::function<void()>> g_queue;
+std::array<std::function<void()>, kActionsPerScriptTick> g_drain_batch;
 std::mutex g_status_mutex;
 std::wstring g_status = L"Native runtime is not initialized.";
 std::atomic<bool> g_ready{};
@@ -89,6 +96,11 @@ void set_status(std::wstring status) {
     g_status = std::move(status);
 }
 
+void clear_handlers() {
+    std::unique_lock lock(g_handlers_mutex);
+    g_handlers.clear();
+}
+
 bool read_pointer(std::uintptr_t address, void** value) {
     MEMORY_BASIC_INFORMATION region{};
     if (!VirtualQuery(reinterpret_cast<const void*>(address), &region, sizeof(region)) ||
@@ -109,6 +121,8 @@ bool matches_game_image(std::uintptr_t base) {
     MEMORY_BASIC_INFORMATION region{};
     if (!VirtualQuery(reinterpret_cast<const void*>(base), &region, sizeof(region)) ||
         region.State != MEM_COMMIT || region.AllocationBase != reinterpret_cast<void*>(base)) return false;
+    // PAGE_NOACCESS and PAGE_GUARD would fault on the header read below.
+    if ((region.Protect & (PAGE_NOACCESS | PAGE_GUARD)) != 0) return false;
     const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
     if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew < 0 || dos->e_lfanew > 0xF00) return false;
     const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
@@ -118,34 +132,60 @@ bool matches_game_image(std::uintptr_t base) {
         nt->OptionalHeader.SizeOfImage == kGameImageSize;
 }
 
-std::uintptr_t find_game_image() {
-    SYSTEM_INFO system{};
-    GetSystemInfo(&system);
-    auto address = reinterpret_cast<std::uintptr_t>(system.lpMinimumApplicationAddress);
-    const auto maximum = reinterpret_cast<std::uintptr_t>(system.lpMaximumApplicationAddress);
-    std::unordered_set<std::uintptr_t> visited;
+// Runners that map the Xbox image into their own process instead of loading it
+// through the Windows loader do not always expose it in the module snapshot.
+// Walk the address space and accept a single memory region whose header matches
+// the supported build, so the DLL can still start under those runners.
+std::uintptr_t scan_game_image() {
+    SYSTEM_INFO info{};
+    GetSystemInfo(&info);
+    auto address = reinterpret_cast<std::uintptr_t>(info.lpMinimumApplicationAddress);
+    const auto maximum = reinterpret_cast<std::uintptr_t>(info.lpMaximumApplicationAddress);
     std::uintptr_t found{};
-    std::size_t queried{};
-
-    while (address < maximum && queried < kMaxImageSearches) {
-        MEMORY_BASIC_INFORMATION region{};
-        if (!VirtualQuery(reinterpret_cast<const void*>(address), &region, sizeof(region)) ||
-            region.RegionSize == 0) break;
-        ++queried;
-
-        const auto allocation = reinterpret_cast<std::uintptr_t>(region.AllocationBase);
-        if (region.State == MEM_COMMIT && region.Type == MEM_IMAGE &&
-            allocation == reinterpret_cast<std::uintptr_t>(region.BaseAddress) &&
-            visited.insert(allocation).second && matches_game_image(allocation)) {
-            if (found) return 0;
-            found = allocation;
+    MEMORY_BASIC_INFORMATION region{};
+    while (address < maximum) {
+        if (!VirtualQuery(reinterpret_cast<const void*>(address), &region, sizeof(region))) break;
+        const auto base = reinterpret_cast<std::uintptr_t>(region.BaseAddress);
+        const auto next = base + region.RegionSize;
+        if (region.State == MEM_COMMIT &&
+            base == reinterpret_cast<std::uintptr_t>(region.AllocationBase) &&
+            matches_game_image(base)) {
+            if (found) {
+                gta6master_log::write("Two mapped game images were found; none is used.");
+                return 0;
+            }
+            found = base;
         }
-
-        const auto next = reinterpret_cast<std::uintptr_t>(region.BaseAddress) + region.RegionSize;
         if (next <= address) break;
         address = next;
     }
+    if (found) {
+        gta6master_log::write("Game image found at 0x" + std::to_string(found) +
+            " by scanning the address space.");
+    }
     return found;
+}
+
+std::uintptr_t find_game_image() {
+    const HANDLE snapshot = CreateToolhelp32Snapshot(
+        TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, GetCurrentProcessId());
+    if (snapshot == INVALID_HANDLE_VALUE) return scan_game_image();
+
+    MODULEENTRY32W module{};
+    module.dwSize = sizeof(module);
+    std::uintptr_t found{};
+    for (BOOL more = Module32FirstW(snapshot, &module); more; more = Module32NextW(snapshot, &module)) {
+        const auto base = reinterpret_cast<std::uintptr_t>(module.modBaseAddr);
+        if (!matches_game_image(base)) continue;
+        if (found) {
+            found = 0;
+            break;
+        }
+        found = base;
+    }
+    CloseHandle(snapshot);
+    if (found) return found;
+    return scan_game_image();
 }
 
 std::uintptr_t unique_match(std::uintptr_t start, std::size_t size, std::string_view text,
@@ -223,8 +263,8 @@ std::size_t resolve_handlers(std::uintptr_t image_base, std::uintptr_t text_star
     const auto* functions =
         reinterpret_cast<const RUNTIME_FUNCTION*>(image_base + exception_table.VirtualAddress);
     const auto count = exception_table.Size / sizeof(RUNTIME_FUNCTION);
-    g_handlers.clear();
-    g_handlers.reserve(6818);
+    std::unordered_map<std::uint64_t, Handler> resolved_handlers;
+    resolved_handlers.reserve(6818);
 
     for (std::size_t i = 0; i < count; ++i) {
         const auto& function = functions[i];
@@ -237,10 +277,15 @@ std::size_t resolve_handlers(std::uintptr_t image_base, std::uintptr_t text_star
         if (extract_stub_hash(reinterpret_cast<const std::uint8_t*>(address), length,
                               reinterpret_cast<const std::uint8_t*>(text_start),
                               reinterpret_cast<const std::uint8_t*>(text_end), hash)) {
-            g_handlers.emplace(hash, reinterpret_cast<Handler>(address));
+            resolved_handlers.emplace(hash, reinterpret_cast<Handler>(address));
         }
     }
-    return g_handlers.size();
+    const auto resolved_count = resolved_handlers.size();
+    {
+        std::unique_lock lock(g_handlers_mutex);
+        g_handlers.swap(resolved_handlers);
+    }
+    return resolved_count;
 }
 
 bool find_runtime_signatures(std::uintptr_t image_base) {
@@ -339,18 +384,21 @@ bool initialize_hook() {
 }
 
 void drain_queue() noexcept {
-    std::vector<std::function<void()>> batch;
+    std::size_t batch_size = 0;
     {
         std::lock_guard lock(g_queue_mutex);
-        if (g_queue.empty()) return;
-        batch.swap(g_queue);
+        while (batch_size < g_drain_batch.size() && !g_queue.empty()) {
+            g_drain_batch[batch_size++] = std::move(g_queue.front());
+            g_queue.pop_front();
+        }
     }
-    for (auto& callback : batch) {
+    for (std::size_t i = 0; i < batch_size; ++i) {
         try {
-            callback();
+            g_drain_batch[i]();
         } catch (...) {
             set_status(L"A queued game action failed.");
         }
+        g_drain_batch[i] = {};
     }
 }
 
@@ -366,14 +414,6 @@ void hooked_update_all(void* thread_collection) {
 }
 
 } // namespace
-
-void CallContext::reset() noexcept {
-    arguments_ = argument_slots_;
-    return_value_ = return_slots_;
-    argument_count_ = 0;
-    reserved_ = 0;
-    std::memset(return_slots_, 0, sizeof(return_slots_));
-}
 
 bool initialize() {
     std::lock_guard lock(g_initialize_mutex);
@@ -395,15 +435,16 @@ bool initialize() {
     gta6master_log::write("Resolved " + std::to_string(handlers) + " Native handlers.");
     if (handlers < 1000) {
         set_status(L"Native handler resolution did not return enough handlers.");
-        g_handlers.clear();
+        clear_handlers();
         return false;
     }
 
     if (!initialize_hook()) {
-        g_handlers.clear();
+        clear_handlers();
         g_handler_count.store(0, std::memory_order_release);
         return false;
     }
+    focus_lock::prepare(image_base, g_runtime.text_start, g_runtime.text_end);
     g_ready.store(true, std::memory_order_release);
     set_status(L"Native runtime ready. " + std::to_wstring(handlers) + L" handlers.");
     return true;
@@ -422,6 +463,10 @@ bool shutdown() {
     }
     personal_vehicle::shutdown();
     combat_hooks::shutdown();
+    if (!focus_lock::disable_hook()) {
+        set_status(L"The Focus hook could not be disabled. The DLL must remain loaded.");
+        return false;
+    }
     if (g_runtime.hook_installed) {
         const auto disabled = MH_DisableHook(reinterpret_cast<void*>(g_runtime.update_all));
         if (disabled != MH_OK) {
@@ -431,16 +476,21 @@ bool shutdown() {
         g_hook_active.store(false, std::memory_order_release);
         unsigned idle_samples = 0;
         while (idle_samples < 10) {
-            if (g_active_hook_calls.load(std::memory_order_acquire) == 0) {
+            if (g_active_hook_calls.load(std::memory_order_acquire) == 0 && focus_lock::idle()) {
                 ++idle_samples;
             } else {
                 idle_samples = 0;
             }
             Sleep(10);
         }
+        for (auto& callback : g_drain_batch) callback = {};
         const auto removed = MH_RemoveHook(reinterpret_cast<void*>(g_runtime.update_all));
         if (removed != MH_OK) {
             set_status(L"The script-update hook could not be removed. The DLL must remain loaded.");
+            return false;
+        }
+        if (!focus_lock::remove_hook()) {
+            set_status(L"The Focus hook could not be removed. The DLL must remain loaded.");
             return false;
         }
         g_runtime.hook_installed = false;
@@ -448,7 +498,7 @@ bool shutdown() {
         gta6master_log::write("Script UpdateAll hook removed.");
     }
     g_runtime = {};
-    g_handlers.clear();
+    clear_handlers();
     g_handler_count.store(0, std::memory_order_release);
     set_status(L"Native runtime stopped.");
     return true;
@@ -491,13 +541,23 @@ std::wstring status() {
 bool queue(std::function<void()> callback) {
     if (!callback || !g_ready.load(std::memory_order_acquire) ||
         !g_hook_active.load(std::memory_order_acquire)) return false;
-    std::lock_guard lock(g_queue_mutex);
-    g_queue.push_back(std::move(callback));
-    gta6master_log::write("Queued an action for the game script thread.");
-    return true;
+    bool full = false;
+    {
+        std::lock_guard lock(g_queue_mutex);
+        // Shutdown can begin between the optimistic checks above and acquiring
+        // the queue lock. Recheck here so an action cannot be appended after
+        // shutdown has already drained the queue.
+        if (!g_ready.load(std::memory_order_acquire) ||
+            !g_hook_active.load(std::memory_order_acquire)) return false;
+        full = g_queue.size() >= kMaxQueuedActions;
+        if (!full) g_queue.push_back(std::move(callback));
+    }
+    if (full) set_status(L"The game action queue is full. Try again in a moment.");
+    return !full;
 }
 
 Handler find_handler(std::uint64_t hash) noexcept {
+    std::shared_lock lock(g_handlers_mutex);
     const auto found = g_handlers.find(hash);
     return found == g_handlers.end() ? nullptr : found->second;
 }
