@@ -1,5 +1,6 @@
 #include "extra_features.hpp"
 
+#include "character_features.hpp"
 #include "combat_hooks.hpp"
 
 #include "game_features.hpp"
@@ -609,8 +610,13 @@ std::vector<Entity> nearby_vehicles(Ped ped, bool include_own) {
 std::vector<Entity> nearby_peds(Ped ped) {
     std::vector<Entity> found;
     const auto other = invoke<Ped>(kSecondaryPlayerPed);
+    // The player's own character, hidden while the trainer has them play as someone else, is never touched.
+    Entity kept{};
+    character_features::kept_original(kept.Low, kept.High);
     if (pool_entities(kPoolPeds, ped, found)) {
-        std::erase_if(found, [&](const Entity& e) { return e == ped || e == other || invoke<bool>(kIsPedAPlayer, e); });
+        std::erase_if(found, [&](const Entity& e) {
+            return e == ped || e == other || (kept.IsValid() && e == kept) || invoke<bool>(kIsPedAPlayer, e);
+        });
         return found;
     }
     sample_grid(invoke<Vector3>(kGetEntityCoords, ped, false), [&](Vector3 point) {
@@ -618,7 +624,8 @@ std::vector<Entity> nearby_peds(Ped ped) {
         if (!invoke<bool>(kGetClosestPed, point, kGridRadius, true, true, reinterpret_cast<std::uint64_t>(&out),
                 false, false, false, std::int32_t{-1}))
             return;
-        if (!out.IsValid() || out == ped || out == other || !invoke<bool>(kDoesEntityExist, out) ||
+        if (!out.IsValid() || out == ped || out == other || (kept.IsValid() && out == kept) ||
+            !invoke<bool>(kDoesEntityExist, out) ||
             invoke<bool>(kIsPedAPlayer, out))
             return;
         add_unique(found, out);
@@ -798,7 +805,7 @@ Text perform(Action action) {
         const auto peds = nearby_peds(ped);
         std::size_t killed = 0;
         for (const auto& target : peds)
-            if (health_safe(target)) {
+            if (invoke<bool>(kDoesEntityExist, target) && health_safe(target)) {
                 invoke<void>(kSetEntityHealth, target, std::int32_t{0}, Entity{}, false, false);
                 ++killed;
             }
@@ -808,22 +815,26 @@ Text perform(Action action) {
     }
     case Action::StopNearbyPeds: {
         const auto peds = nearby_peds(ped);
-        for (const auto& target : peds) invoke<void>(kClearPedTasksImmediately, target, false, false);
+        for (const auto& target : peds)
+            if (invoke<bool>(kDoesEntityExist, target)) invoke<void>(kClearPedTasksImmediately, target, false, false);
         return report_nearby("pedestrians stopped", peds.size());
     }
     case Action::ExplodeNearbyVehicles: {
         const auto vehicles = nearby_vehicles(ped, false);
-        for (const auto& target : vehicles) invoke<void>(kExplodeVehicle, target, true, false, Entity{});
+        for (const auto& target : vehicles)   // An explosion can take the next car with it: check each one still exists.
+            if (invoke<bool>(kDoesEntityExist, target)) invoke<void>(kExplodeVehicle, target, true, false, Entity{});
         return report_nearby("vehicles exploded", vehicles.size());
     }
     case Action::RepairNearbyVehicles: {
         const auto vehicles = nearby_vehicles(ped, true);
-        for (const auto& target : vehicles) full_repair(target);
+        for (const auto& target : vehicles)
+            if (invoke<bool>(kDoesEntityExist, target)) full_repair(target);
         return report_nearby("vehicles repaired", vehicles.size());
     }
     case Action::LaunchNearbyVehicles: {
         const auto vehicles = nearby_vehicles(ped, false);
-        for (const auto& target : vehicles) invoke<void>(kSetEntityVelocity, target, Vector3{0.0f, 0.0f, 25.0f});
+        for (const auto& target : vehicles)
+            if (invoke<bool>(kDoesEntityExist, target)) invoke<void>(kSetEntityVelocity, target, Vector3{0.0f, 0.0f, 25.0f});
         return report_nearby("vehicles launched", vehicles.size());
     }
     case Action::StopFires:

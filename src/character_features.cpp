@@ -839,6 +839,11 @@ bool mandy_with_lucia_clothes() {
     });
 }
 
+void kept_original(std::uint64_t& low, std::uint64_t& high) noexcept {
+    low = g_original.Low;
+    high = g_original.High;
+}
+
 bool back_to_yourself() { return queue([] { return do_back(); }); }
 
 bool refresh_clothes() { return queue([] { return read_clothes(); }); }

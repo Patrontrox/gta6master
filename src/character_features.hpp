@@ -64,6 +64,8 @@ std::string game_item_name(std::uint32_t hash);
 
 State state();
 
+// The player's own ped, kept hidden while playing as another character (low, high words; 0 when none).
+void kept_original(std::uint64_t& low, std::uint64_t& high) noexcept;   // Game script thread only.
 void tick();      // Game script thread only.
 void restore();   // Game script thread only: back to the player's own ped.
 
