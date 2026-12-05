@@ -997,9 +997,16 @@ private:
         if (begin_card(text(Text::LuciaOutfits))) {
             if (ImGui::Button(text(Text::RestoreFirstOutfit), ImVec2(-1, 0)) && ok) cf::restore_first_outfit();
             hint(text(Text::RestoreFirstOutfitHelp));
-            static const auto names = cf::lucia_outfit_names();
-            for (int index = 0; index < static_cast<int>(names.size()); ++index)
-                if (grid_button(names[index].c_str(), 3, index, ok)) cf::wear_lucia_outfit(index);
+            static const auto lucia = cf::outfit_names(false);
+            static const auto jason = cf::outfit_names(true);
+            ImGui::TextDisabled("Lucia");
+            for (int index = 0; index < static_cast<int>(lucia.size()); ++index)
+                if (grid_button(lucia[index].c_str(), 3, index, ok)) cf::wear_preset_outfit(false, index);
+            ImGui::TextDisabled("Jason");
+            ImGui::PushID("jason");
+            for (int index = 0; index < static_cast<int>(jason.size()); ++index)
+                if (grid_button(jason[index].c_str(), 3, index, ok)) cf::wear_preset_outfit(true, index);
+            ImGui::PopID();
         }
         end_card();
         if (begin_card(text(Text::WardrobeTitle))) {

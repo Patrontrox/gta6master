@@ -989,10 +989,26 @@ struct Preset {
     const char* name;
     std::vector<Item> pieces;
 };
-static const std::vector<Preset>& presets() {
+static const std::vector<Preset>& lucia_presets() {
     static const std::vector<Preset> list{
 #include "lucia_outfits.inc"
     };
+    return list;
+}
+static const std::vector<Preset>& jason_presets() {
+    static const std::vector<Preset> list{
+#include "jason_outfits.inc"
+    };
+    return list;
+}
+// Both lists: a garment of either counts as an outfit piece.
+static const std::vector<Preset>& presets() {
+    static const std::vector<Preset> list = [] {
+        auto all = lucia_presets();
+        const auto& jason = jason_presets();
+        all.insert(all.end(), jason.begin(), jason.end());
+        return all;
+    }();
     return list;
 }
 
@@ -1036,19 +1052,21 @@ void complete_base(std::uint64_t model, std::vector<Item>& base) {
 }
 } // namespace
 
-std::vector<std::string> lucia_outfit_names() {
+std::vector<std::string> outfit_names(bool jason) {
     std::vector<std::string> names;
-    for (const auto& preset : presets()) names.emplace_back(preset.name);
+    for (const auto& preset : jason ? jason_presets() : lucia_presets()) names.emplace_back(preset.name);
     return names;
 }
 
-bool wear_lucia_outfit(int index) {
-    if (index < 0 || index >= static_cast<int>(presets().size())) return false;
-    return queue([index] {
+bool wear_preset_outfit(bool jason, int index) {
+    const auto& list = jason ? jason_presets() : lucia_presets();
+    if (index < 0 || index >= static_cast<int>(list.size())) return false;
+    return queue([jason, index, &list] {
         const auto ped = player();
         if (!ped.IsValid()) return Text::LocalPlayerNotReady;
         const auto model = model_of(entity_of(ped));
-        if (model != kModels[1] && model != kModels[2]) return Text::OutfitLuciaOnly;   // Lucia, or the Mandy look
+        if (jason ? model != kModels[0] : (model != kModels[1] && model != kModels[2]))   // Lucia, or the Mandy look
+            return Text::OutfitLuciaOnly;
         remember_first(ped);
         const auto items = worn_items(ped);
         if (!items) return Text::OutfitFailed;
@@ -1067,8 +1085,8 @@ bool wear_lucia_outfit(int index) {
                 if (!is_clothing(item.hash) && !preset_pieces.count(item.hash)) next.push_back(item);
             complete_base(model, next);
         }
-        for (const auto& piece : presets()[index].pieces) next.push_back(piece);
-        gta6master_log::write(std::string("Outfit: ") + presets()[index].name + ", " + std::to_string(next.size()) +
+        for (const auto& piece : list[index].pieces) next.push_back(piece);
+        gta6master_log::write(std::string("Outfit: ") + list[index].name + ", " + std::to_string(next.size()) +
             " items" + (g_base.count(model) ? " on the saved base." : " on the current non-clothing items."));
         return start_dress(ped, next, true) ? Text::OutfitApplying : Text::OutfitFailed;
     });

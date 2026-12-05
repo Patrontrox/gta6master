@@ -55,9 +55,9 @@ bool wear_outfit(int slot);
 bool load_catalog();               // Every item of the kinds of clothing the player wears now.
 bool wear_item(std::uint32_t hash);
 
-// Lucia's saved outfits from Save Garage (playing as Lucia only).
-std::vector<std::string> lucia_outfit_names();
-bool wear_lucia_outfit(int index);
+// Saved outfits from Save Garage: Jason's list (as Jason) or Lucia's (as Lucia or the Mandy look).
+std::vector<std::string> outfit_names(bool jason);
+bool wear_preset_outfit(bool jason, int index);
 
 // The game's own text for an item (clothing, vehicle part...), or empty. Game script thread only.
 std::string game_item_name(std::uint32_t hash);
