@@ -370,12 +370,67 @@ void release(Toggle toggle, Ped ped) {
     }
 }
 
+// Ped guard (FRO Trainer 0.3.3, MIT): SET_ENTITY_HEALTH uses a ped component without checking it exists, and
+// faults while holding a game lock when a ped has none, which freezes the game. The game's own component lookup is
+// asked first. Build 1794606036; both functions checked byte for byte.
+constexpr std::uint32_t kEntityResolveRva = 0x004372D0;
+constexpr std::uint8_t kEntityResolveBytes[]{0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC,
+    0x38, 0x48, 0x83, 0x39, 0x00, 0x0F, 0x84};
+constexpr std::uint32_t kHealthLookupRva = 0x04E59150;
+constexpr std::uint8_t kHealthLookupBytes[]{
+    0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D, 0x00, 0x00, 0x06, 0x00, 0x75, 0x3A, 0x81, 0xE1, 0xFF, 0xFF, 0x01,
+    0x00, 0x0F, 0xAF, 0x0D, 0x61, 0x5D, 0xD6, 0x05, 0x48, 0x8B, 0x05, 0x66, 0x5D, 0xD6, 0x05, 0x83, 0xC1, 0x12, 0x0F,
+    0xB7, 0x04, 0x48, 0x48, 0x3D, 0xFF, 0xFF, 0x00, 0x00, 0x74, 0x17, 0x48, 0x8B, 0x0D, 0x60, 0x5D, 0xD6, 0x05, 0x48,
+    0x0F, 0xAF, 0x81, 0x28, 0x01, 0x00, 0x00, 0x48, 0x03, 0x81, 0x20, 0x01, 0x00, 0x00, 0xC3, 0x31, 0xC0, 0xC3};
+constexpr std::uint32_t kHealthUseRva = 0x04BEFB12;
+constexpr std::uint8_t kHealthUseBytes[]{0x89, 0xE9, 0xE8, 0x37, 0x96, 0x26, 0x00, 0xF6, 0x40, 0x2B, 0x02};
+
+using ResolveFn = void* (*)(const std::uint64_t* ref);
+using LookupFn = std::uintptr_t (*)(std::uint32_t id);
+
+bool guard_bytes(std::uintptr_t at, const std::uint8_t* want, std::size_t n) {
+    __try {
+        return std::memcmp(reinterpret_cast<const void*>(at), want, n) == 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+// 1 has the component, 0 has none (SET_ENTITY_HEALTH would freeze the game), -1 unknown.
+int guard_has(ResolveFn resolve, LookupFn lookup, const std::uint64_t* ref) {
+    __try {
+        const auto p = reinterpret_cast<std::uintptr_t>(resolve(ref));
+        if (p < 0x10000 || p >= 0x7FFFFFFF0000ull || (p & 7) != 0) return -1;
+        if (*reinterpret_cast<const std::uint8_t*>(p + 0x30) != 3) return -1;   // Not a ped.
+        return lookup(*reinterpret_cast<const std::uint32_t*>(p + 0x9C)) != 0 ? 1 : 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
+}
+
+// Whether SET_ENTITY_HEALTH is safe on this ped. When the check can't be made (other build), it isn't called.
+bool health_safe(Entity ped) {
+    static ResolveFn resolve = nullptr;
+    static LookupFn lookup = nullptr;
+    static bool checked = false;
+    if (!checked) {
+        checked = true;
+        const auto base = native_invoker::game_image_base();
+        if (base && guard_bytes(base + kEntityResolveRva, kEntityResolveBytes, sizeof(kEntityResolveBytes)) &&
+            guard_bytes(base + kHealthLookupRva, kHealthLookupBytes, sizeof(kHealthLookupBytes)) &&
+            guard_bytes(base + kHealthUseRva, kHealthUseBytes, sizeof(kHealthUseBytes))) {
+            resolve = reinterpret_cast<ResolveFn>(base + kEntityResolveRva);
+            lookup = reinterpret_cast<LookupFn>(base + kHealthLookupRva);
+        }
+        gta6master_log::write(std::string("Ped guard: ") + (lookup ? "on." : "off (game code differs); kills are skipped."));
+    }
+    if (!lookup || !ped.IsValid()) return false;
+    alignas(16) const std::uint64_t ref[2]{ped.Low, ped.High};
+    return guard_has(resolve, lookup, ref) == 1;
+}
+
 void aimed_shots(Ped ped) {
     if (!invoke<bool>(kIsPedShooting, ped)) return;
     alignas(16) Entity target{};
     const auto index = invoke<std::int32_t>(kGetPlayerIndex);
     if (!invoke<bool>(kFreeAimingAt, index, reinterpret_cast<std::uint64_t>(&target)) || !target.IsValid()) return;
-    if (on(Toggle::OneShot) && invoke<bool>(kIsEntityAPed, target))
+    if (on(Toggle::OneShot) && invoke<bool>(kIsEntityAPed, target) && health_safe(target))
         invoke<void>(kSetEntityHealth, target, std::int32_t{0}, ped, false, false);
     if (on(Toggle::ExplosiveAmmo))
         invoke<void>(kAddExplosion, invoke<Vector3>(kGetEntityCoords, target, false), std::int32_t{2}, 1.0f, true, false, 0.5f);
@@ -690,8 +745,15 @@ Text perform(Action action) {
         return Text::ExtraDone;
     case Action::KillNearbyPeds: {
         const auto peds = nearby_peds(ped);
-        for (const auto& target : peds) invoke<void>(kSetEntityHealth, target, std::int32_t{0}, Entity{}, false, false);
-        return report_nearby("pedestrians killed", peds.size());
+        std::size_t killed = 0;
+        for (const auto& target : peds)
+            if (health_safe(target)) {
+                invoke<void>(kSetEntityHealth, target, std::int32_t{0}, Entity{}, false, false);
+                ++killed;
+            }
+        if (killed < peds.size())
+            gta6master_log::write("Kill nearby: " + std::to_string(peds.size() - killed) + " pedestrians skipped (no health component).");
+        return report_nearby("pedestrians killed", killed);
     }
     case Action::StopNearbyPeds: {
         const auto peds = nearby_peds(ped);
