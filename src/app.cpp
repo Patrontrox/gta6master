@@ -869,6 +869,7 @@ private:
             extra_toggle(Toggle::AutoWalk, Text::AutoWalk);
             extra_toggle(Toggle::KeepWeaponsWhenDead, Text::KeepWeaponsWhenDead);
             extra_toggle(Toggle::HideWeaponsWhenUnarmed, Text::HideWeaponsWhenUnarmed);
+            extra_toggle(Toggle::FirstPerson, Text::FirstPersonView);
             ImGui::SetNextItemWidth(240 * dpi_scale_);
             ImGui::SliderInt(text(Text::Accuracy), &accuracy_, 0, 100);
             if (ImGui::IsItemDeactivatedAfterEdit()) extra_features::set_accuracy(accuracy_);
@@ -1156,6 +1157,7 @@ private:
             hint(text(Text::OwnershipHelp));
             automation_toggle(game_features::Automation::AutoRepair, Text::AutoRepair);
             automation_toggle(game_features::Automation::AutoClean, Text::AutoClean);
+            extra_toggle(extra_features::Toggle::KeepFuelFull, Text::KeepFuelFull);
         }
         end_card();
         if (begin_card(text(Text::PerformanceSection))) {

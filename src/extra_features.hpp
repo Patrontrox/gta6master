@@ -25,6 +25,8 @@ enum class Toggle {
     HideWeaponsWhenUnarmed,
     // From FRO Trainer 0.2 (hooks from KillianG's gta6-mod-sdk, MIT) and VIctoryTrainer's restricted controls.
     AmmoLock, JamOtherGuns, DamageBlock, AllowWeaponControls,
+    // From FRO Trainer 0.3.
+    FirstPerson, KeepFuelFull,
     Count
 };
 

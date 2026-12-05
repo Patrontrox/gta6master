@@ -602,6 +602,8 @@ MESSAGE(ConsumablesFilled, "Consumables filled.", "消耗品已补满。", "Cons
 MESSAGE(ConsumablesAlreadyFull, "Consumables already at the most.", "消耗品已达上限。", "Los consumibles ya están al máximo.")
 MESSAGE(ConsumablesNone, "No carried consumables found.", "未找到携带的消耗品。", "No se encontraron consumibles.")
 MESSAGE(HideWeaponsWhenUnarmed, "Hide weapons when unarmed (hand chosen in the wheel)", "空手时隐藏武器（轮盘选择空手）", "Esconder las armas al elegir la mano en la rueda")
+MESSAGE(FirstPersonView, "First-person view (the game's own view mode)", "第一人称视角（游戏自带模式）", "Vista en primera persona (el modo del propio juego)")
+MESSAGE(KeepFuelFull, "Keep the fuel / charge full", "保持油量/电量满", "Mantener el depósito / la batería llenos")
 MESSAGE(AmmoLock, "Unlimited ammo (clip and reserve never go down) - experimental", "无限弹药（弹匣与备弹不减）- 实验性", "Munición ilimitada (no bajan ni cargador ni reserva) - experimental")
 MESSAGE(JamOtherGuns, "Jam everyone else's guns - experimental", "让其他人的枪卡壳 - 实验性", "Encasquillar las armas de los demás - experimental")
 MESSAGE(DamageBlock, "Strong invincibility (drops the damage aimed at you) - experimental", "强力无敌（拦截对你的伤害）- 实验性", "Invencibilidad fuerte (anula el daño que te llega) - experimental")

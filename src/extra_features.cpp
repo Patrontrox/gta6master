@@ -41,6 +41,8 @@ constexpr std::uint64_t kGetOffsetInWorldCoords = 0x4F1ED7B7E7660CD7;
 constexpr std::uint64_t kSetEntityCoords = 0xF9F5FD94F97BC258;
 constexpr std::uint64_t kSetEntityVelocity = 0x91692E90E3664484;
 constexpr std::uint64_t kHasPedGotWeaponX = 0x770BD74372134FD0;
+constexpr std::uint64_t kSetFirstPersonView = 0xF800DCFF50A3EC2B;   // (BOOL): the game's view mode, as with the phone up
+constexpr std::uint64_t kSetVehicleFuel = 0x27AF2B2CB362AC7B;
 constexpr std::uint64_t kEnableControlAction = 0xA29B3EAACAEDDFDA;
 constexpr std::uint64_t kSetEntityVisible = 0x37B27ED0E86B4B03;
 constexpr std::uint64_t kFreezeEntityPosition = 0x294E68AB82610485;
@@ -330,6 +332,7 @@ void release(Toggle toggle, Ped ped) {
     switch (toggle) {
     case Toggle::PoliceIgnore: invoke<void>(kSetPoliceIgnore, ped, false); break;
     case Toggle::AmmoLock: combat_hooks::set_ammo_lock(false); break;
+    case Toggle::FirstPerson: invoke<void>(kSetFirstPersonView, false); break;
     case Toggle::JamOtherGuns: combat_hooks::set_jam_others(false); break;
     case Toggle::DamageBlock: combat_hooks::set_damage_block(false); break;
     case Toggle::EveryoneIgnore: invoke<void>(kSetEveryoneIgnore, ped, false); break;
@@ -935,6 +938,7 @@ void tick() {
             case Toggle::AmmoLock: combat_hooks::set_ammo_lock(true); break;
             case Toggle::JamOtherGuns: combat_hooks::set_jam_others(true); break;
             case Toggle::DamageBlock: combat_hooks::set_damage_block(true); break;
+            case Toggle::FirstPerson: invoke<void>(kSetFirstPersonView, true); break;
             default: break;
             }
         }
@@ -1042,6 +1046,7 @@ void tick() {
             next = now + 1000;
         }
     }
+    if (on(Toggle::KeepFuelFull) && vehicle.IsValid()) invoke<void>(kSetVehicleFuel, vehicle, 1.0f);
     if (on(Toggle::KeepWeaponsWhenDead)) invoke<void>(kDropsWeaponsWhenDead, ped, std::int32_t{0}, false);
     if (vehicle.IsValid()) {
         if (on(Toggle::VehicleNoGravity)) invoke<void>(kSetVehicleGravity, vehicle, false);
