@@ -1,5 +1,7 @@
 #include "vehicle_editor.hpp"
 
+#include "joaat.hpp"
+
 #include "character_features.hpp"
 #include "game_features.hpp"
 #include "i18n.hpp"
@@ -55,18 +57,7 @@ constexpr CatalogModel kModels[]{
 // Models Save Garage names slots for that the spawn catalogue may lack.
 constexpr const char* kExtraModels[]{"allander", "baller8", "chavosxs", "comet7", "ganado", "impaler6", "montagne", "vivanite"};
 
-std::uint32_t joaat(const std::string& text) noexcept {
-    std::uint32_t hash = 0;
-    for (const char c : text) {
-        hash += static_cast<std::uint8_t>(std::tolower(static_cast<unsigned char>(c)));
-        hash += hash << 10;
-        hash ^= hash >> 6;
-    }
-    hash += hash << 3;
-    hash ^= hash >> 11;
-    hash += hash << 15;
-    return hash;
-}
+using gta6master::joaat;
 
 // Slot hash -> kSlots index, for every model and slot suffix (built once, about 40 000 hashes).
 const std::unordered_map<std::uint32_t, int>& slot_kinds() {

@@ -1,5 +1,7 @@
 #include "world_features.hpp"
 
+#include "joaat.hpp"
+
 #include "game_features.hpp"
 #include "native_invoker.hpp"
 #include "process_memory.hpp"
@@ -62,18 +64,7 @@ std::vector<std::uint32_t> loaded_weather_types() {
     return hashes;
 }
 
-constexpr std::uint32_t joaat(const char* name) {
-    std::uint32_t hash{};
-    for (; *name; ++name) {
-        hash += static_cast<unsigned char>(*name);
-        hash += hash << 10;
-        hash ^= hash >> 6;
-    }
-    hash += hash << 3;
-    hash ^= hash >> 11;
-    hash += hash << 15;
-    return hash;
-}
+using gta6master::joaat;
 
 } // namespace
 

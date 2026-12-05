@@ -1,5 +1,7 @@
 #include "extra_features.hpp"
 
+#include "joaat.hpp"
+
 #include "character_features.hpp"
 #include "combat_hooks.hpp"
 
@@ -157,18 +159,7 @@ constexpr PerformancePart kPerformance[]{
 constexpr const char* kWeaponSets[]{"loadout_cheat_basic_weapons", "loadout_cheat_gunslinger_weapons",
     "loadout_cheat_heavy_weapons", "loadout_cheat_stealth_weapons"};
 
-std::uint32_t joaat(const char* text) noexcept {
-    std::uint32_t hash = 0;
-    for (; *text; ++text) {
-        hash += static_cast<std::uint8_t>(std::tolower(static_cast<unsigned char>(*text)));
-        hash += hash << 10;
-        hash ^= hash >> 6;
-    }
-    hash += hash << 3;
-    hash ^= hash >> 11;
-    hash += hash << 15;
-    return hash;
-}
+using gta6master::joaat;
 
 constexpr auto kToggleCount = static_cast<std::size_t>(Toggle::Count);
 std::atomic<bool> g_wanted[kToggleCount]{};

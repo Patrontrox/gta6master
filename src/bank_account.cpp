@@ -1,5 +1,7 @@
 #include "bank_account.hpp"
 
+#include "joaat.hpp"
+
 #include "game_features.hpp"
 #include "i18n.hpp"
 #include "logger.hpp"
@@ -42,18 +44,7 @@ std::mutex g_mutex;
 std::optional<std::uint64_t> g_balance;
 std::atomic<bool> g_busy{};
 
-std::uint32_t joaat(const char* text) noexcept {
-    std::uint32_t hash = 0;
-    for (; *text; ++text) {
-        hash += static_cast<std::uint8_t>(std::tolower(static_cast<unsigned char>(*text)));
-        hash += hash << 10;
-        hash ^= hash >> 6;
-    }
-    hash += hash << 3;
-    hash ^= hash >> 11;
-    hash += hash << 15;
-    return hash;
-}
+using gta6master::joaat;
 
 template<typename T>
 bool read(std::uintptr_t at, T& out) {
